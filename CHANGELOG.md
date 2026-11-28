@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.6
+
+### English
+- Security: updated the `url` (RUSTSEC-2026-0592) and `cookie` (RUSTSEC-2026-0594) libraries.
+
 ## 2.0.5
 
 ### English
