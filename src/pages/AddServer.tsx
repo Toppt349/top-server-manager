@@ -53,6 +53,10 @@ export function AddFromFolder({ hero }: { hero?: boolean }) {
     const r = await open({ directory: true, title: L("เลือกโฟลเดอร์เว็บหรือเกมของคุณ", "Choose your website or game folder") });
     if (typeof r === "string") setFolder(r);
   };
+  const browseFile = async () => {
+    const r = await open({ title: L("เลือกไฟล์ HTML", "Choose an HTML file"), filters: [{ name: "HTML", extensions: ["html", "htm"] }] });
+    if (typeof r === "string") setFolder(r);
+  };
   const ready = ins?.kind && !ins.already_added;
 
   return (
@@ -62,6 +66,7 @@ export function AddFromFolder({ hero }: { hero?: boolean }) {
       <div className="row nowrap">
         <input className="input" placeholder={L("เช่น D:\\MySite หรือ C:\\xampp\\htdocs\\mysite", "e.g. D:\\MySite")} value={folder} onChange={(e) => setFolder(e.target.value)} />
         <button className="btn primary" onClick={browse}><FolderOpen /> {L("เลือกโฟลเดอร์", "Browse")}</button>
+        <button className="btn" onClick={browseFile}><Code2 /> {L("เลือกไฟล์ HTML", "HTML file")}</button>
       </div>
 
       {ins && ins.already_added && <div className="mt"><Callout kind="warn">{L(`โฟลเดอร์นี้เพิ่มไว้แล้วในชื่อ “${ins.already_added}”`, `Already added as "${ins.already_added}"`)}</Callout></div>}
@@ -75,6 +80,7 @@ export function AddFromFolder({ hero }: { hero?: boolean }) {
                 <span className="tag">{L(...DB_LABEL[ins!.database])}{ins!.database_name ? ` · ${ins!.database_name}` : ""}</span>
                 <span className="tag">{L("พอร์ต", "port")} {ins!.port}</span>
                 {ins!.web_root && <span className="tag">web root: {ins!.web_root}</span>}
+                {ins!.index_file && <span className="tag">{L("หน้าแรก", "start page")}: {ins!.index_file}</span>}
                 {ins!.executable && <span className="tag">{ins!.executable.split(/[\\/]/).pop()}</span>}
               </div>
             </Callout>

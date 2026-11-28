@@ -17,6 +17,7 @@ pub mod events;
 pub mod exposure;
 pub mod health;
 pub mod hosting;
+pub mod html;
 pub mod htaccess;
 pub mod i18n;
 pub mod launcher;

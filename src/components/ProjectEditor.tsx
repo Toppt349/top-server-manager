@@ -182,6 +182,7 @@ export default function ProjectEditor({ project, onSaved }: { project: Project; 
             </select>
           </Field>
           <Field label={L("โฟลเดอร์หน้าเว็บ (web root)", "Web root (relative)")} hint={L("สำหรับเว็บ PHP/HTML เช่น public (เว้นว่าง = โฟลเดอร์หลัก)", "PHP / static sites, e.g. public")}><input className="input" value={p.web_root} onChange={(e) => set("web_root", e.target.value)} /></Field>
+          {p.kind === "static_website" && <Field label={L("หน้าแรก (ไฟล์ HTML)", "Start page (HTML file)")} hint={L("ชื่อไฟล์ใน web root เว้นว่าง = index.html", "File name in the web root, empty = index.html")}><input className="input" value={p.index_file ?? ""} placeholder="index.html" onChange={(e) => set("index_file", e.target.value)} /></Field>}
           <Field label={L("ไฟล์โปรแกรม / ไฟล์เริ่มต้น", "Executable / entry file")} hint={L(".exe, .jar, .js หรือ .php — รันตรง ไม่ผ่าน shell", ".exe, .jar, .js or .php – launched directly, never through a shell")}>
             <div className="row"><input className="input" value={p.executable ?? ""} onChange={(e) => set("executable", e.target.value || null)} /><button className="btn icon" onClick={() => pick(false, "executable")}><FolderOpen /></button></div>
           </Field>

@@ -43,6 +43,10 @@ pub fn caddyfile_ext(project: &Project, fcgi_port: Option<u16>, extras: &crate::
     // stack traces (e.g. admin.php.bak is served as plain text).
     s.push_str(&format!("\t@leftover path_regexp leftover {LEFTOVER_RE}\n"));
     s.push_str("\trespond @leftover 404\n");
+    if project.kind == ServerKind::StaticWebsite {
+        // nothing runs scripts here, so they would be downloaded as source code
+        s.push_str("\t@source path_regexp source (?i)\\.(php[0-9]?|phtml|phar|phps)(/.*)?$\n\trespond @source 404\n");
+    }
     // Upload folders: scripts must never execute there (an uploaded .php
     // would otherwise run with the site's privileges). Also covers
     // PATH_INFO style requests such as /uploads/x.php/anything.
@@ -80,10 +84,18 @@ pub fn caddyfile_ext(project: &Project, fcgi_port: Option<u16>, extras: &crate::
         }
         s.push_str("\t}\n");
     }
-    if extras.index.is_empty() {
+    let mut index = extras.index.clone();
+    if project.kind == ServerKind::StaticWebsite && !project.index_file.is_empty() {
+        // quoted: names may contain spaces; index.html stays for sub-folders
+        index.insert(0, format!("\"{}\"", project.index_file));
+        if extras.index.is_empty() {
+            index.push("index.html".into());
+        }
+    }
+    if index.is_empty() {
         s.push_str("\tfile_server\n");
     } else {
-        s.push_str(&format!("\tfile_server {{\n\t\tindex {}\n\t}}\n", extras.index.join(" ")));
+        s.push_str(&format!("\tfile_server {{\n\t\tindex {}\n\t}}\n", index.join(" ")));
     }
     s.push_str(&crate::htaccess::caddy_error_pages(extras, fcgi_port));
     s.push_str("}\n");

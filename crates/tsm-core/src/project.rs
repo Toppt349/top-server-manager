@@ -80,6 +80,9 @@ impl ProjectManager {
         if p.web_root.contains("..") {
             return Err(CoreError::InvalidConfig("web root must stay inside the project folder".into()));
         }
+        if !p.index_file.is_empty() && !(crate::html::safe_name(&p.index_file) && crate::html::is_page(std::path::Path::new(&p.index_file))) {
+            return Err(CoreError::InvalidConfig("the start page must be a .html / .htm file name (no folders)".into()));
+        }
         if p.database.driver != DbDriver::None {
             security::validate_db_identifier(&p.database.name)?;
             if p.database.driver.is_server() && !p.database.user.is_empty() {

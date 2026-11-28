@@ -270,6 +270,8 @@ pub struct Project {
     pub folder: PathBuf,
     /// Web root relative to `folder` (PHP / static). Empty = folder itself.
     pub web_root: String,
+    /// Static sites: HTML file shown at `/`. Empty = `index.html`.
+    pub index_file: String,
     pub executable: Option<PathBuf>,
     pub args: Vec<String>,
     pub working_dir: Option<PathBuf>,
@@ -317,6 +319,7 @@ impl Default for Project {
             kind: ServerKind::CustomExecutable,
             folder: PathBuf::new(),
             web_root: String::new(),
+            index_file: String::new(),
             executable: None,
             args: vec![],
             working_dir: None,

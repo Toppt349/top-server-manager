@@ -55,6 +55,8 @@ pub struct FolderInspection {
     pub kind: Option<ServerKind>,
     pub executable: Option<PathBuf>,
     pub web_root: String,
+    /// Start page of a static site when it is not `index.html`.
+    pub index_file: String,
     pub database: DbDriver,
     pub database_name: String,
     pub port: u16,
@@ -354,7 +356,16 @@ impl Engine {
 
     /// Look at a folder and work out what kind of server it is – used by the
     /// "add from folder" flow so the user does not have to pick a template.
+    /// `folder` may also be one `.html` file: its folder becomes the site and
+    /// the file the start page.
     pub fn inspect_folder(&self, folder: &Path) -> FolderInspection {
+        let picked = (folder.is_file() && crate::html::is_page(folder))
+            .then(|| folder.file_name().map(|n| n.to_string_lossy().to_string()))
+            .flatten();
+        let folder = match &picked {
+            Some(_) => folder.parent().unwrap_or(folder),
+            None => folder,
+        };
         let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Server".into());
         let mut out = FolderInspection {
             folder: folder.to_path_buf(),
@@ -363,6 +374,7 @@ impl Engine {
             kind: None,
             executable: None,
             web_root: String::new(),
+            index_file: String::new(),
             database: DbDriver::None,
             database_name: String::new(),
             port: 0,
@@ -379,8 +391,18 @@ impl Engine {
         let det = detect::detect(folder);
         let jars = ext_files("jar");
         let exes = ext_files("exe");
+        let index = crate::html::index_page(folder);
 
-        if has("bedrock_server.exe") {
+        if let Some(file) = picked {
+            if !crate::html::safe_name(&file) {
+                out.notes.push(tr!("ชื่อไฟล์นี้มีอักขระปีกกาที่ใช้ไม่ได้ — เปลี่ยนชื่อไฟล์ก่อน", "This file name contains characters that cannot be used – rename the file first"));
+                return out;
+            }
+            out.kind = Some(ServerKind::StaticWebsite);
+            if !file.eq_ignore_ascii_case("index.html") {
+                out.index_file = file;
+            }
+        } else if has("bedrock_server.exe") {
             out.kind = Some(ServerKind::MinecraftBedrock);
             out.executable = Some(folder.join("bedrock_server.exe"));
         } else if !jars.is_empty() && (has("server.properties") || has("eula.txt") || jars.iter().any(|j| is_minecraft_jar(j))) {
@@ -388,25 +410,47 @@ impl Engine {
             out.executable = jars.iter().find(|j| j.file_name().map(|n| n == "server.jar").unwrap_or(false)).or_else(|| jars.iter().find(|j| is_minecraft_jar(j))).or(jars.first()).cloned();
         } else if matches!(det.framework, detect::Framework::Laravel | detect::Framework::Native) {
             out.kind = Some(ServerKind::PhpWebsite);
-        } else if has("package.json") || has("server.js") || has("index.js") || has("app.js") {
+        } else if has("package.json") || has("server.js") || ((has("index.js") || has("app.js")) && index.is_none()) {
+            // a plain web page often ships an index.js / app.js of its own
             out.kind = Some(ServerKind::NodeWeb);
-        } else if has("index.html") || folder.join("public").join("index.html").is_file() {
+        } else if let Some((web_root, file)) = index {
             out.kind = Some(ServerKind::StaticWebsite);
-            if !has("index.html") {
-                out.web_root = "public".into();
-            }
+            out.web_root = web_root;
+            out.index_file = file;
         } else if jars.len() == 1 {
             out.kind = Some(ServerKind::JavaServer);
             out.executable = jars.first().cloned();
         } else if exes.len() == 1 {
             out.kind = Some(ServerKind::CustomExecutable);
             out.executable = exes.first().cloned();
+        } else if let Some(file) = crate::html::any_page(folder) {
+            out.kind = Some(ServerKind::StaticWebsite);
+            out.index_file = file;
         } else {
             out.notes.push(tr!(
-                "ไม่รู้ว่าโฟลเดอร์นี้เป็นเซิร์ฟเวอร์ชนิดไหน (ไม่พบไฟล์ .php, package.json, server.jar, index.html หรือ .exe เพียงไฟล์เดียว) — เลือกจากเทมเพลตด้านล่างแทน",
-                "Could not tell what kind of server this is (no .php, package.json, server.jar, index.html or single .exe) – pick a template below"
+                "ไม่รู้ว่าโฟลเดอร์นี้เป็นเซิร์ฟเวอร์ชนิดไหน (ไม่พบไฟล์ .php, package.json, server.jar, ไฟล์ .html หรือ .exe เพียงไฟล์เดียว) — เลือกจากเทมเพลตด้านล่างแทน",
+                "Could not tell what kind of server this is (no .php, package.json, server.jar, .html or single .exe) – pick a template below"
             ));
             return out;
+        }
+        if out.kind == Some(ServerKind::StaticWebsite) {
+            // a website publishes every file in its folder, not only the page
+            if crate::html::is_personal_folder(folder) {
+                out.kind = None;
+                out.notes.push(tr!(
+                    "ไม่ให้แชร์โฟลเดอร์นี้ เพราะไฟล์ส่วนตัวทั้งหมดในนั้นจะเปิดดูได้ — ย้ายไฟล์ HTML (และรูป/CSS ของมัน) ไปไว้ในโฟลเดอร์แยก แล้วเลือกใหม่",
+                    "This folder cannot be shared: every personal file in it would be readable. Move the HTML file (with its images/CSS) into a folder of its own and pick that"
+                ));
+                return out;
+            }
+            out.notes.push(tr!(
+                "ทุกไฟล์ในโฟลเดอร์นี้ (และโฟลเดอร์ย่อย) จะเปิดดูได้เมื่อแชร์เว็บ — ตรวจว่าไม่มีไฟล์ส่วนตัว",
+                "Every file in this folder (and its sub-folders) can be opened once the site is shared – check there is nothing private"
+            ));
+            if !out.index_file.is_empty() {
+                let file = out.index_file.clone();
+                out.notes.push(tr!("หน้าแรกของเว็บ: {file} (เปลี่ยนได้ในหน้าตั้งค่า)", "Start page: {file} (can be changed in the settings)"));
+            }
         }
         // Build the same draft `create_from_folder` would save.
         if let Ok(p) = self.draft_from_inspection(&out, &det, None) {
@@ -462,6 +506,7 @@ impl Engine {
         p.executable = ins.executable.clone();
         if kind == ServerKind::StaticWebsite {
             p.web_root = ins.web_root.clone();
+            p.index_file = ins.index_file.clone();
         }
         Self::apply_detection(&mut p, det, &ins.folder, false);
         Ok(p)
@@ -474,7 +519,7 @@ impl Engine {
         if let Some(n) = &ins.already_added {
             return Err(CoreError::InvalidConfig(tr!("โฟลเดอร์นี้ถูกเพิ่มไว้แล้วในชื่อ “{n}”", "This folder is already added as \"{n}\"")));
         }
-        let det = detect::detect(&folder);
+        let det = detect::detect(&ins.folder);
         let p = self.draft_from_inspection(&ins, &det, name)?;
         self.projects.create(p)
     }

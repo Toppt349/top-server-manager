@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.4
+
+### English
+- **HTML websites with any file name.** "Add from a folder" now finds `index.html` / `index.htm` (also in `public`, `dist`, `build`, `www`) and otherwise any `.html` page. A single HTML file can be picked, and the start page can be changed in the settings.
+- Personal folders (Desktop, Downloads, Documents, the user profile, drive roots) are refused as static websites, and static sites never serve `.php` files as text.
+
+### ภาษาไทย
+- **รองรับเว็บ HTML ชื่อไฟล์อะไรก็ได้:** หา `index.html` / `index.htm` (รวมใน `public`, `dist`, `build`, `www`) ถ้าไม่เจอใช้ไฟล์ `.html` อื่น เลือกไฟล์ HTML ตรง ๆ ได้ และเปลี่ยนหน้าแรกได้ในตั้งค่า
+- ไม่ให้แชร์โฟลเดอร์ส่วนตัว (Desktop, Downloads, Documents, โฟลเดอร์ผู้ใช้, root ของไดรฟ์) และเว็บ HTML ไม่ส่งไฟล์ `.php` ออกไปเป็นข้อความ
+
 ## 2.0.3
 
 ### English

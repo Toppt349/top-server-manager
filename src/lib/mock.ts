@@ -12,7 +12,7 @@ const hosting = (provider: T.ProviderId): T.HostingConfig => ({
   frp_remote_port: 0, frp_custom_domain: null, playit_address: null, direct_use_upnp: false, direct_external_port: null, ddns: null, exposure_consent: true, auto_reconnect: true,
 });
 const project = (id: string, name: string, kind: T.ServerKind, port: number, protocol: T.Protocol, extra: Partial<T.Project> = {}): T.Project => ({
-  id, name, kind, folder: `D:\\Projects\\${name}`, web_root: "", executable: null, args: [], working_dir: null, env: {}, runtime_version: null, web_server: "caddy", port, protocol,
+  id, name, kind, folder: `D:\\Projects\\${name}`, web_root: "", index_file: "", executable: null, args: [], working_dir: null, env: {}, runtime_version: null, web_server: "caddy", port, protocol,
   bind: "localhost", database: { driver: "none", name: "", sqlite_path: null, host_mode: "managed", host: "127.0.0.1", port: 3307, user: "", password_secret: null, auto_setup: true, config_adapter: "env" },
   hosting: hosting("local"), auto_restart: true, auto_start: false, limits: { max_memory_mb: null, cpu_percent: null },
   backup: { enabled: false, interval_hours: 24, keep: 7, include_project_files: false }, health: { kind: "http", path: "/" }, stop_command: null, graceful_timeout_secs: 15,
@@ -78,7 +78,7 @@ const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
     { id: "minecraft-fabric", name: "Minecraft Fabric", description: "Minecraft Java server", kind: "minecraft_java", protocol: "tcp", default_port: 25565, default_folder: "D:\\Games\\Minecraft", runtime: "java", database: "none", recommended_public: ["playit"], suggested_domain: null, notes: "Accept the EULA yourself." },
     { id: "node-game", name: "Node.js Game", description: "Node.js HTTP / WebSocket server", kind: "node_web", protocol: "web_socket", default_port: 8002, default_folder: "D:\\Games\\Node", runtime: "node", database: "none", recommended_public: ["cloudflare"], suggested_domain: null, notes: "" },
   ],
-  inspect_folder: (a) => ({ folder: a.folder, exists: true, name: "MySite", kind: "php_website", executable: null, web_root: "public", database: "mariadb", database_name: "shop_database", port: 8003, already_added: null, notes: [] }),
+  inspect_folder: (a) => ({ folder: a.folder, exists: true, name: "MySite", kind: "php_website", executable: null, web_root: "public", index_file: "", database: "mariadb", database_name: "shop_database", port: 8003, already_added: null, notes: [] }),
   missing_runtimes: () => [],
   scan_stacks: () => [{ kind: "xampp", label: "XAMPP", root: "C:\\xampp", web_dir: "C:\\xampp\\htdocs", mysql_port: 3306, mysql_running: false, sites: [
     { folder: "C:\\xampp\\htdocs\\shop", name: "shop", kind: "php_website", database: "mariadb", database_name: "shop_db", already_added: null, htaccess: true, notes: [] },

@@ -28,7 +28,7 @@ export interface HostingConfig {
   exposure_consent: boolean; auto_reconnect: boolean;
 }
 export interface Project {
-  id: string; name: string; kind: ServerKind; folder: string; web_root: string; executable: string | null;
+  id: string; name: string; kind: ServerKind; folder: string; web_root: string; index_file: string; executable: string | null;
   args: string[]; working_dir: string | null; env: Record<string, string>; runtime_version: string | null;
   web_server: "caddy" | "php_builtin"; port: number; protocol: Protocol; bind: BindMode;
   database: DatabaseConfig; hosting: HostingConfig; auto_restart: boolean; auto_start: boolean;
@@ -140,7 +140,7 @@ export interface CloudflareOverview {
   missing_in_cloudflare: { project_id: string; project_name: string; hostname: string; port: number }[];
 }
 
-export interface FolderInspection { folder: string; exists: boolean; name: string; kind: ServerKind | null; executable: string | null; web_root: string; database: DbDriver; database_name: string; port: number; already_added: string | null; notes: string[] }
+export interface FolderInspection { folder: string; exists: boolean; name: string; kind: ServerKind | null; executable: string | null; web_root: string; index_file: string; database: DbDriver; database_name: string; port: number; already_added: string | null; notes: string[] }
 export interface MissingRuntime { id: string; label: string; hint?: string | null }
 
 export interface StackSite { folder: string; name: string; kind: ServerKind | null; database: DbDriver; database_name: string; already_added: string | null; htaccess: boolean; notes: string[] }
