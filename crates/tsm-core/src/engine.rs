@@ -110,6 +110,9 @@ pub struct Engine {
     pub events: EventSender,
     network_cache: Mutex<Option<NetworkReport>>,
     persist_lock: Mutex<()>,
+    /// Held while a shared service (MariaDB, PostgreSQL, Redis, proxy) starts:
+    /// several sites auto-start at once and all ask for it.
+    pub(crate) service_start: tokio::sync::Mutex<()>,
     metrics_interval: Arc<AtomicU32>,
     versions: Arc<Mutex<BTreeMap<String, String>>>,
 }
@@ -153,6 +156,7 @@ impl Engine {
             events,
             network_cache: Mutex::new(None),
             persist_lock: Mutex::new(()),
+            service_start: tokio::sync::Mutex::new(()),
             metrics_interval,
             versions,
         });
@@ -243,8 +247,13 @@ impl Engine {
     pub async fn shutdown(&self, stop_servers: bool) {
         self.hosting.stop_all().await;
         if stop_servers {
-            for id in self.supervisor.running_ids() {
-                let _ = self.supervisor.stop(&id, false).await;
+            // websites first, then the services they depend on
+            let mut ids = self.supervisor.running_ids();
+            ids.sort_by_key(|id| id.starts_with("__"));
+            for id in ids {
+                if let Err(e) = self.stop_cleanly(&id).await {
+                    self.logs.system(&id, format!("WARN: stop failed: {e}"));
+                }
             }
         }
     }
@@ -629,11 +638,18 @@ impl Engine {
         Ok(p)
     }
 
-    pub fn delete_project(&self, id: &str) -> CoreResult<()> {
+    pub async fn delete_project(self: &Arc<Self>, id: &str) -> CoreResult<()> {
         if self.supervisor.is_active(id) {
             return Err(CoreError::Busy(tr!("หยุดเซิร์ฟเวอร์ก่อนแล้วจึงลบออกจากรายการ", "stop the server before removing it")));
         }
+        // A crashed server can still have a tunnel pointing at its port, which
+        // the next server may get.
+        self.hosting_stop(id).await?;
         self.projects.delete(id)?;
+        let prefix = format!("hosting.{id}.");
+        for key in self.secrets.keys().into_iter().filter(|k| k.starts_with(&prefix)) {
+            self.secrets.delete(&key)?;
+        }
         self.supervisor.forget(id);
         Ok(())
     }
@@ -686,7 +702,7 @@ impl Engine {
         if matches!(st, ServerStatus::Running | ServerStatus::Starting | ServerStatus::Stopping) && self.supervisor.is_active(id) && !self.supervisor.pids(id).is_empty() {
             return Err(CoreError::Busy(tr!("“{}” ทำงานอยู่แล้ว", "'{}' is already running", project.name)));
         }
-        self.supervisor.mark_starting(&project, &tr!("กำลังตรวจการตั้งค่า…", "Checking configuration…"));
+        let ticket = self.supervisor.mark_starting(&project, &tr!("กำลังตรวจการตั้งค่า…", "Checking configuration…"));
         // 1. configuration
         if let Err(e) = self.projects.validate(&project, Some(id)) {
             return Err(fail(self, &project, e));
@@ -762,7 +778,7 @@ impl Engine {
         };
         steps.push(StartStep { name: "runtime".into(), ok: true, detail: plan.units.iter().map(|u| u.program.file_name().unwrap_or_default().to_string_lossy().to_string()).collect::<Vec<_>>().join(" + ") });
         // 5. launch
-        self.supervisor.start_units(&project, plan.units, plan.notes, self.spawn_options(&project)).await?;
+        self.supervisor.start_units_unless_stopped(&project, plan.units, plan.notes, self.spawn_options(&project), Some(ticket)).await?;
         steps.push(StartStep { name: "launch".into(), ok: true, detail: "processes started; health check running".into() });
         if project.protocol.uses_tcp() && !project.internal {
             // Once it answers, make sure it is not reachable wider than its
@@ -809,12 +825,57 @@ impl Engine {
         if self.hosting.state(id).status != HostingStatus::Disabled {
             let _ = self.hosting.stop(id).await;
         }
+        if id == MANAGED_DB_ID && !force {
+            return self.stop_managed_mariadb().await;
+        }
         self.supervisor.stop(id, force).await
+    }
+
+    /// Stop one server's processes the way that loses nothing. Unlike `stop`,
+    /// it leaves hosting and "start with the app" choices alone.
+    async fn stop_cleanly(&self, id: &str) -> CoreResult<()> {
+        match id {
+            MANAGED_DB_ID => self.stop_managed_mariadb().await,
+            crate::pgserver::MANAGED_PG_ID => self.stop_managed_postgres().await,
+            crate::redis::REDIS_ID => self.save_and_stop_redis().await,
+            _ => self.supervisor.stop(id, false).await,
+        }
+    }
+
+    /// `mariadb-admin shutdown` flushes the tables; the supervisor only kills
+    /// what is still running afterwards.
+    async fn stop_managed_mariadb(&self) -> CoreResult<()> {
+        if self.supervisor.is_active(MANAGED_DB_ID) {
+            let admin = self
+                .runtimes
+                .resolve(RuntimeId::Mariadb, self.settings().runtime_versions.get("mariadb").map(|s| s.as_str()))
+                .and_then(|d| self.runtimes.companion(&d, "mariadb-admin.exe"));
+            match admin {
+                Ok(exe) => {
+                    let mut cmd = crate::util::hidden_tokio_command(exe);
+                    cmd.args(["--host=127.0.0.1", "--user=root", "--protocol=TCP"]).arg(format!("--port={MANAGED_DB_PORT}")).arg("shutdown");
+                    match self.secrets.get(MANAGED_DB_ROOT_SECRET)? {
+                        Some(pw) => cmd.env("MYSQL_PWD", pw),
+                        None => cmd.env_remove("MYSQL_PWD"),
+                    };
+                    self.supervisor.expect_exit(MANAGED_DB_ID);
+                    match crate::util::run_capture(cmd, Duration::from_secs(40)).await {
+                        Ok((0, _, _)) => {
+                            self.supervisor.wait_exit(MANAGED_DB_ID, Duration::from_secs(60)).await;
+                        }
+                        Ok((_, _, err)) => self.logs.system(MANAGED_DB_ID, format!("WARN: mariadb-admin shutdown: {}", err.trim())),
+                        Err(e) => self.logs.system(MANAGED_DB_ID, format!("WARN: mariadb-admin shutdown: {e}")),
+                    }
+                }
+                Err(e) => self.logs.system(MANAGED_DB_ID, format!("WARN: clean shutdown unavailable: {e}")),
+            }
+        }
+        self.supervisor.stop(MANAGED_DB_ID, false).await
     }
 
     pub async fn restart(self: &Arc<Self>, id: &str) -> CoreResult<StartReport> {
         let hosting_was = self.hosting.state(id).status != HostingStatus::Disabled;
-        self.supervisor.stop(id, false).await?;
+        self.stop_cleanly(id).await?;
         let r = self.start(id).await?;
         if hosting_was {
             let me = Arc::clone(self);
@@ -854,6 +915,7 @@ impl Engine {
 
     /// Install-db (first time) and start the managed MariaDB on 127.0.0.1:3307.
     pub async fn ensure_managed_mariadb(&self) -> CoreResult<mysql_conn::Admin> {
+        let _one = self.service_start.lock().await;
         let mariadbd = self.runtimes.resolve(RuntimeId::Mariadb, self.settings().runtime_versions.get("mariadb").map(|s| s.as_str()))?;
         let client = self.runtimes.companion(&mariadbd, "mariadb.exe")?;
         let dump = self.runtimes.companion(&mariadbd, "mariadb-dump.exe").ok();
@@ -956,6 +1018,18 @@ impl Engine {
         Ok(mysql_conn::Admin(root))
     }
 
+    /// Password of an external database: only the one typed for this server.
+    fn external_db_password(&self, p: &Project) -> CoreResult<Option<String>> {
+        match &p.database.password_secret {
+            None => Ok(None),
+            Some(k) if *k == format!("db.{}.external", p.id) => self.secrets.get(k),
+            Some(_) => Err(CoreError::PermissionDenied(tr!(
+                "การตั้งค่านี้อ้างถึงรหัสลับของที่อื่น — กรอกรหัสผ่านฐานข้อมูลใหม่ในหน้าตั้งค่า",
+                "This setting points at a secret that belongs elsewhere – enter the database password again in the settings"
+            ))),
+        }
+    }
+
     pub async fn db_context(&self, project: &Project) -> CoreResult<DbContext> {
         let detection = detect::detect(&project.folder);
         let mut ctx = DbContext {
@@ -995,10 +1069,7 @@ impl Engine {
                         let mariadbd = self.runtimes.resolve(RuntimeId::Mariadb, None).map_err(|_| {
                             CoreError::RuntimeMissing("connecting to MySQL/MariaDB needs the MariaDB client tools – install MariaDB in Runtime Manager".into())
                         })?;
-                        let pw = match &project.database.password_secret {
-                            Some(k) => self.secrets.get(k)?,
-                            None => None,
-                        };
+                        let pw = self.external_db_password(project)?;
                         let conn = crate::database::mysql::MyConn {
                             client: self.runtimes.companion(&mariadbd, "mariadb.exe")?,
                             dump: self.runtimes.companion(&mariadbd, "mariadb-dump.exe").ok(),
@@ -1031,10 +1102,7 @@ impl Engine {
                         ctx.pg_admin = Some(admin);
                     }
                     DbHostMode::External => {
-                        let pw = match &project.database.password_secret {
-                            Some(k) => self.secrets.get(k)?,
-                            None => None,
-                        };
+                        let pw = self.external_db_password(project)?;
                         let conn = crate::database::postgres::PgConn {
                             bin: self.pg_bin_dir(),
                             host: project.database.host.clone(),
@@ -1387,10 +1455,10 @@ impl Engine {
         self.wait_running(id, 120).await?;
 
         if mode == "lan" && firewall {
-            let proto = if p.protocol == Protocol::Udp { "udp" } else { "tcp" };
-            let name = network::firewall::rule_name(&p.name, p.port, proto);
-            if !network::firewall::exists(&name).await {
-                network::firewall::add(&name, proto, p.port, "private").await?;
+            for (name, proto) in network::firewall::rules_for(&p) {
+                if !network::firewall::exists(&name).await {
+                    network::firewall::add(&name, proto, p.port, "private").await?;
+                }
             }
         }
         if mode == "lan" {
@@ -1454,7 +1522,7 @@ impl Engine {
         self.hosting.provider(ProviderId::Cloudflare)?.provider_action("start_shared", Some(token)).await
     }
 
-    pub async fn cloudflare_stop(&self) -> CoreResult<()> {
+    pub async fn cloudflare_stop(self: &Arc<Self>) -> CoreResult<()> {
         let members: Vec<String> = self.hosting.states().into_iter().filter(|s| s.provider == ProviderId::Cloudflare && s.status != HostingStatus::Disabled).map(|s| s.project_id).collect();
         for id in members {
             let _ = self.hosting_stop(&id).await;
@@ -1500,11 +1568,38 @@ impl Engine {
         Ok(p)
     }
 
-    pub async fn hosting_stop(&self, id: &str) -> CoreResult<()> {
-        self.hosting.stop(id).await?;
+    pub async fn hosting_stop(self: &Arc<Self>, id: &str) -> CoreResult<()> {
+        let state = self.hosting.state(id);
         let mut persist = self.load_persist();
+        let was_lan = persist.active.get(id) == Some(&ProviderId::Lan) || (state.provider == ProviderId::Lan && state.status != HostingStatus::Disabled);
+        self.hosting.stop(id).await?;
         persist.active.remove(id);
         self.save_persist(&persist);
+        if was_lan {
+            self.close_lan(id).await?;
+        }
+        Ok(())
+    }
+
+    /// Undo "share on the home network": listen on this PC only again and
+    /// remove the firewall rules (Windows asks for permission).
+    async fn close_lan(self: &Arc<Self>, id: &str) -> CoreResult<()> {
+        let mut p = self.projects.get(id)?;
+        for (name, _) in network::firewall::rules_for(&p) {
+            if network::firewall::exists(&name).await {
+                if let Err(e) = network::firewall::remove(&name).await {
+                    self.logs.system(id, format!("WARN: firewall rule \"{name}\" was not removed: {e}"));
+                }
+            }
+        }
+        if p.bind != BindMode::Lan {
+            return Ok(());
+        }
+        p.bind = BindMode::Localhost;
+        self.projects.update(p)?;
+        if self.supervisor.is_active(id) {
+            Box::pin(self.restart(id)).await?;
+        }
         Ok(())
     }
 
@@ -1670,7 +1765,7 @@ impl Engine {
                     if !p.backup.enabled {
                         continue;
                     }
-                    let latest = crate::backup::list(&e.paths, Some(&p.id)).into_iter().next();
+                    let latest = crate::backup::last_regular(&e.paths, &p.id);
                     let due = latest
                         .and_then(|b| chrono::DateTime::parse_from_rfc3339(&b.created).ok())
                         .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_hours() >= p.backup.interval_hours as i64)

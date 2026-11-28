@@ -157,6 +157,8 @@ impl ProjectManager {
         let mut p = self.get(id)?;
         p.id = String::new();
         p.name = format!("{} (copy)", p.name);
+        // a secret belongs to the server it was typed into
+        p.database.password_secret = None;
         p.port = self.next_free_port(p.port.saturating_add(1));
         p.auto_start = false;
         p.local_domain = None;
@@ -186,6 +188,10 @@ impl ProjectManager {
         p.auto_start = false;
         p.hosting.exposure_consent = false;
         p.hosting.token_secret = None;
+        // a file from someone else must never pick which stored secret is
+        // sent to which host
+        p.database.password_secret = None;
+        p.hosting.ddns = None;
         if self.list().iter().any(|o| o.port == p.port) {
             p.port = self.next_free_port(p.port);
         }

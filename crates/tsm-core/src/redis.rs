@@ -225,6 +225,7 @@ impl Engine {
 
     /// Start Redis on 127.0.0.1 (6379, or the next free port). Returns the port.
     pub async fn start_redis(self: &Arc<Self>) -> CoreResult<u16> {
+        let _one = self.service_start.lock().await;
         let exe = self
             .runtimes
             .resolve(RuntimeId::Redis, self.settings().runtime_versions.get("redis").map(|s| s.as_str()))
@@ -269,6 +270,11 @@ impl Engine {
     /// longer starts with the app.
     pub async fn stop_redis(&self) -> CoreResult<()> {
         let _ = std::fs::remove_file(self.redis_autostart_file());
+        self.save_and_stop_redis().await
+    }
+
+    /// Stop without changing whether Redis starts with the app.
+    pub(crate) async fn save_and_stop_redis(&self) -> CoreResult<()> {
         if let Some(port) = self.redis_saved_port() {
             if self.supervisor.is_active(REDIS_ID) {
                 let _ = command(port, &["SAVE"]).await;

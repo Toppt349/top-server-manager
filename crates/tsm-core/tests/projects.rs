@@ -38,7 +38,7 @@ async fn add_remove_and_persist_projects() {
 
     // delete removes only the profile – never the folder
     std::fs::write(folder.path().join("keep.txt"), "x").unwrap();
-    e.delete_project(&id).unwrap();
+    e.delete_project(&id).await.unwrap();
     assert!(e.projects.get(&id).is_err());
     assert!(folder.path().join("keep.txt").exists());
 }

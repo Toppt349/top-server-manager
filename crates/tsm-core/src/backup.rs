@@ -59,7 +59,8 @@ fn walk(dir: &Path, base: &Path, zip: &mut zip::ZipWriter<std::fs::File>, total:
         }
         let name = e.file_name().to_string_lossy().to_string();
         let ft = e.file_type()?;
-        if ft.is_symlink() {
+        // Minecraft keeps this lock file (no data) unreadable while it runs
+        if ft.is_symlink() || name.eq_ignore_ascii_case("session.lock") {
             continue;
         }
         if ft.is_dir() {
@@ -103,11 +104,23 @@ pub fn backup_project_files(paths: &AppPaths, project: &Project) -> CoreResult<P
     }
 }
 
-/// Keep the newest `keep` backups of each kind for a project.
+/// Copies the app takes by itself before it changes a database.
+fn is_safety(b: &BackupEntry) -> bool {
+    let stem = b.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    ["-before-edit", "-pre-import", "-pre-restore", "-pre-migration"].iter().any(|s| stem.ends_with(s))
+}
+
+/// Newest backup the user or the schedule asked for.
+pub fn last_regular(paths: &AppPaths, project_id: &str) -> Option<BackupEntry> {
+    list(paths, Some(project_id)).into_iter().find(|b| !is_safety(b))
+}
+
+/// Keep the newest `keep` backups of each kind for a project; safety copies
+/// are counted on their own.
 pub fn apply_retention(paths: &AppPaths, project_id: &str, keep: u32) -> usize {
     let mut removed = 0;
-    for kind in ["files", "db"] {
-        let mut v: Vec<BackupEntry> = list(paths, Some(project_id)).into_iter().filter(|b| b.kind == kind).collect();
+    for (kind, safety) in [("files", false), ("db", false), ("db", true)] {
+        let mut v: Vec<BackupEntry> = list(paths, Some(project_id)).into_iter().filter(|b| b.kind == kind && is_safety(b) == safety).collect();
         v.sort_by(|a, b| b.created.cmp(&a.created));
         for old in v.iter().skip(keep.max(1) as usize) {
             // only touch files inside our backup folder

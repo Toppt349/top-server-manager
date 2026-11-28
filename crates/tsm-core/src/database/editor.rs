@@ -362,23 +362,25 @@ impl super::DatabaseManager {
     }
 
     /// Back up before the first write in a 10-minute window.
-    async fn backup_before_write(&self, ctx: &DbContext) -> Option<String> {
+    /// An error here stops the change: nothing is edited without a copy.
+    async fn backup_before_write(&self, ctx: &DbContext) -> CoreResult<Option<String>> {
         let key = ctx.project.id.clone();
         {
             let m = self.write_backups.lock().unwrap();
             if let Some(t) = m.get(&key) {
                 if t.elapsed() < std::time::Duration::from_secs(600) {
-                    return None;
+                    return Ok(None);
                 }
             }
         }
-        match self.backup(ctx, "before-edit").await {
-            Ok(p) => {
-                self.write_backups.lock().unwrap().insert(key, std::time::Instant::now());
-                Some(p.display().to_string())
-            }
-            Err(_) => None,
-        }
+        let p = self.backup(ctx, "before-edit").await.map_err(|e| {
+            CoreError::Database(crate::tr!(
+                "สำรองฐานข้อมูลไม่สำเร็จ จึงไม่ได้แก้ข้อมูล: {e}",
+                "The safety backup failed, so nothing was changed: {e}"
+            ))
+        })?;
+        self.write_backups.lock().unwrap().insert(key, std::time::Instant::now());
+        Ok(Some(p.display().to_string()))
     }
 
     pub async fn table_columns(&self, ctx: &DbContext, table: &str) -> CoreResult<Vec<ColumnInfo>> {
@@ -511,7 +513,7 @@ impl super::DatabaseManager {
         if values.is_empty() {
             return Ok(None);
         }
-        let backup = self.backup_before_write(ctx).await;
+        let backup = self.backup_before_write(ctx).await?;
         match ctx.driver() {
             DbDriver::Sqlite => {
                 let mut conn = Self::sqlite_conn(ctx)?;
@@ -561,7 +563,7 @@ impl super::DatabaseManager {
         drop_masked(&mut values);
         values.retain(|k, v| !(v.is_null() && cols.iter().any(|c| &c.name == k && c.auto_increment)));
         check_cols(&cols, values.keys())?;
-        let backup = self.backup_before_write(ctx).await;
+        let backup = self.backup_before_write(ctx).await?;
         match ctx.driver() {
             DbDriver::Sqlite => {
                 let conn = Self::sqlite_conn(ctx)?;
@@ -618,7 +620,7 @@ impl super::DatabaseManager {
         }
         // Deletes always get a fresh backup.
         self.write_backups.lock().unwrap().remove(&ctx.project.id);
-        let backup = self.backup_before_write(ctx).await;
+        let backup = self.backup_before_write(ctx).await?;
         match ctx.driver() {
             DbDriver::Sqlite => {
                 let mut conn = Self::sqlite_conn(ctx)?;
@@ -676,7 +678,7 @@ impl super::DatabaseManager {
             None
         } else {
             self.write_backups.lock().unwrap().remove(&ctx.project.id);
-            self.backup_before_write(ctx).await
+            self.backup_before_write(ctx).await?
         };
         let kind_s = match kind {
             SqlKind::Read => "read",

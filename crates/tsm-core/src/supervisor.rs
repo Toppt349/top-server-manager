@@ -26,6 +26,9 @@ struct Slot {
     state: Mutex<ServerState>,
     units: Mutex<Vec<Arc<RunningProcess>>>,
     stop_requested: AtomicBool,
+    /// Counts stop requests, so a start can see one that arrived while it was
+    /// still preparing.
+    stops: AtomicU64,
     generation: AtomicU64,
     crashes: Mutex<VecDeque<Instant>>,
     op: tokio::sync::Mutex<()>,
@@ -71,6 +74,7 @@ impl Supervisor {
                     state: Mutex::new(ServerState { project_id: project.id.clone(), ..Default::default() }),
                     units: Mutex::new(vec![]),
                     stop_requested: AtomicBool::new(false),
+                    stops: AtomicU64::new(0),
                     generation: AtomicU64::new(0),
                     crashes: Mutex::new(VecDeque::new()),
                     op: tokio::sync::Mutex::new(()),
@@ -128,20 +132,38 @@ impl Supervisor {
         });
     }
 
-    pub fn mark_starting(&self, project: &Project, msg: &str) {
+    /// Returns a ticket for `start_units_unless_stopped`.
+    pub fn mark_starting(&self, project: &Project, msg: &str) -> u64 {
         let slot = self.slot(project);
+        let ticket = slot.stops.load(Ordering::SeqCst);
         self.set_state(&slot, |s| {
             if s.status != ServerStatus::Restarting {
                 s.status = ServerStatus::Starting;
             }
             s.message = Some(msg.into());
         });
+        ticket
     }
 
     /// Spawn the units of a project (plan already validated by the engine).
     pub async fn start_units(self: &Arc<Self>, project: &Project, specs: Vec<UnitSpec>, notes: Vec<String>, opts: SpawnOptions) -> CoreResult<()> {
+        self.start_units_unless_stopped(project, specs, notes, opts, None).await
+    }
+
+    /// Like `start_units`, but refuses when `stop` was called after `ticket`
+    /// was taken.
+    pub async fn start_units_unless_stopped(self: &Arc<Self>, project: &Project, specs: Vec<UnitSpec>, notes: Vec<String>, opts: SpawnOptions, ticket: Option<u64>) -> CoreResult<()> {
         let slot = self.slot(project);
         let _op = slot.op.lock().await;
+        if ticket.is_some_and(|t| slot.stops.load(Ordering::SeqCst) != t) {
+            self.set_state(&slot, |s| {
+                s.status = ServerStatus::Stopped;
+                s.message = None;
+                s.healthy = None;
+                s.started_at = None;
+            });
+            return Err(CoreError::Busy(tr!("ยกเลิกการเริ่ม เพราะมีการกดหยุด", "start cancelled: stop was pressed")));
+        }
         {
             let st = slot.state.lock().unwrap().status;
             let alive = slot.units.lock().unwrap().iter().any(|u| !u.has_exited());
@@ -266,7 +288,11 @@ impl Supervisor {
             return;
         }
         if let Some(hook) = self.restart_hook.get() {
+            let stops = slot.stops.load(Ordering::SeqCst);
             if let Err(e) = hook(project.id.clone()).await {
+                if slot.stops.load(Ordering::SeqCst) != stops {
+                    return;
+                }
                 self.mark_error(&project, format!("auto restart failed: {e}"));
             }
         } else {
@@ -321,9 +347,31 @@ impl Supervisor {
         });
     }
 
+    /// The caller is about to ask the server to shut itself down: its exit is
+    /// not a crash.
+    pub fn expect_exit(&self, id: &str) {
+        if let Some(slot) = self.get_slot(id) {
+            slot.stop_requested.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub async fn wait_exit(&self, id: &str, timeout: Duration) -> bool {
+        let Some(slot) = self.get_slot(id) else { return true };
+        let units: Vec<_> = slot.units.lock().unwrap().clone();
+        let deadline = Instant::now() + timeout;
+        for u in units {
+            if !u.wait_exit(deadline.saturating_duration_since(Instant::now())).await {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Graceful stop: console stop command (if configured) → wait → kill tree.
     pub async fn stop(self: &Arc<Self>, id: &str, force: bool) -> CoreResult<()> {
         let Some(slot) = self.get_slot(id) else { return Ok(()) };
+        // counted before waiting for the lock, so a pending start sees it
+        slot.stops.fetch_add(1, Ordering::SeqCst);
         let _op = slot.op.lock().await;
         slot.stop_requested.store(true, Ordering::SeqCst);
         slot.generation.fetch_add(1, Ordering::SeqCst);

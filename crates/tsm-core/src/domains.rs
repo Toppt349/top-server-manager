@@ -263,6 +263,7 @@ impl Engine {
     /// (Re)start the HTTPS proxy when its configuration changed (or always
     /// with `force`). Stops it when no site has a `.test` name.
     pub async fn ensure_proxy(self: &Arc<Self>, force: bool) -> CoreResult<()> {
+        let _one = self.service_start.lock().await;
         let entries: Vec<(String, u16)> = self.domain_entries().into_iter().map(|(p, d)| (d, p.port)).collect();
         let dir = self.proxy_dir();
         std::fs::create_dir_all(&dir)?;

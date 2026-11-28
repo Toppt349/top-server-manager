@@ -707,7 +707,7 @@ impl DatabaseManager {
                     return Err(CoreError::Unsupported("use Import SQL for .sql files".into()));
                 }
                 // validate the backup opens
-                sqlite::health(file)?;
+                sqlite::check_intact(file)?;
                 for ext in ["-wal", "-shm"] {
                     let _ = std::fs::remove_file(PathBuf::from(format!("{}{ext}", dest.display())));
                 }

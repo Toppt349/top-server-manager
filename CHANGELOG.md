@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.5
+
+### English
+- **Security:** an imported profile can no longer point at a stored secret (database password or DDNS token).
+- Managed MariaDB is shut down cleanly, and quitting or restarting no longer kills PostgreSQL or Redis without saving.
+- Removing a server closes its public link. Stopping home-network sharing sets the server back to this PC only and removes its firewall rules (TCP and UDP).
+- If the safety backup fails, the data is not edited.
+- MariaDB backups with binary data (images in tables) can be restored.
+- Several sites starting at once no longer collide on MariaDB / PostgreSQL / Redis start or on the same PHP FastCGI port.
+- Pressing Stop while a server is still starting now cancels the start.
+- Project file backups work while a Minecraft server is running (`session.lock` is skipped).
+- Automatic safety copies no longer push out your own or scheduled backups.
+- A damaged SQLite backup is refused instead of replacing the live database.
+
+### ภาษาไทย
+- **ความปลอดภัย:** ไฟล์โปรไฟล์ที่นำเข้าอ้างถึงรหัสลับที่เก็บไว้ไม่ได้แล้ว
+- ปิด MariaDB แบบถูกวิธี และการออกจากแอปหรือรีสตาร์ทไม่ฆ่า PostgreSQL / Redis ทิ้งโดยไม่บันทึก
+- ลบเซิร์ฟเวอร์แล้วลิงก์สาธารณะปิดด้วย เลิกแชร์ในวงบ้านแล้วกลับเป็นเฉพาะเครื่องนี้ และลบกฎ Firewall ทั้ง TCP/UDP
+- สำรองไม่สำเร็จ จะไม่แก้ข้อมูล
+- กู้คืนไฟล์สำรอง MariaDB ที่มีข้อมูลไบนารี (รูปในตาราง) ได้แล้ว
+- เว็บหลายตัวเริ่มพร้อมกันไม่ชนกันแล้ว (MariaDB / PostgreSQL / Redis และพอร์ต PHP)
+- กดหยุดตอนกำลังเริ่ม = ยกเลิกการเริ่มจริง
+- สำรองไฟล์ Minecraft ตอนเซิร์ฟเวอร์รันได้ (ข้าม `session.lock`)
+- สำเนาอัตโนมัติก่อนแก้ข้อมูลไม่ดันไฟล์สำรองของคุณหรือตามตารางทิ้ง
+- ไฟล์สำรอง SQLite ที่เสียจะถูกปฏิเสธ ไม่ทับฐานข้อมูลจริง
+
 ## 2.0.4
 
 ### English

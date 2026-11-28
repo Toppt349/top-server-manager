@@ -43,6 +43,11 @@ impl MyConn {
 
     /// Execute SQL (fed through stdin) and return tab separated output.
     pub async fn exec(&self, sql: &str, database: Option<&str>) -> CoreResult<String> {
+        self.exec_bytes(sql.as_bytes().to_vec(), database, Duration::from_secs(600)).await
+    }
+
+    /// Same, for scripts that are not valid UTF-8 (dumps with binary data).
+    async fn exec_bytes(&self, data: Vec<u8>, database: Option<&str>, timeout: Duration) -> CoreResult<String> {
         let mut cmd = self.base_cmd(&self.client);
         cmd.arg("--batch").arg("--skip-column-names");
         if let Some(db) = database {
@@ -55,12 +60,11 @@ impl MyConn {
             .kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|e| CoreError::RuntimeMissing(format!("MariaDB client: {e}")))?;
         let mut stdin = child.stdin.take().unwrap();
-        let data = sql.to_string();
         let writer = tokio::spawn(async move {
-            let _ = stdin.write_all(data.as_bytes()).await;
+            let _ = stdin.write_all(&data).await;
             let _ = stdin.shutdown().await;
         });
-        let out = tokio::time::timeout(Duration::from_secs(600), child.wait_with_output())
+        let out = tokio::time::timeout(timeout, child.wait_with_output())
             .await
             .map_err(|_| CoreError::Database("MariaDB client timed out".into()))??;
         let _ = writer.await;
@@ -205,7 +209,7 @@ impl MyConn {
         validate_db_identifier(db)?;
         let dump = self.dump.clone().ok_or_else(|| CoreError::RuntimeMissing("mariadb-dump not found".into()))?;
         let mut cmd = self.base_cmd(&dump);
-        cmd.arg("--single-transaction").arg("--routines").arg("--triggers").arg(format!("--result-file={}", out.display())).arg(db);
+        cmd.arg("--single-transaction").arg("--routines").arg("--triggers").arg("--hex-blob").arg(format!("--result-file={}", out.display())).arg(db);
         let (code, _o, err) = crate::util::run_capture(cmd, Duration::from_secs(1800)).await?;
         if code != 0 {
             return Err(classify(err.trim()));
@@ -214,8 +218,9 @@ impl MyConn {
     }
 
     pub async fn import(&self, db: &str, script: &Path) -> CoreResult<()> {
-        let sql = std::fs::read_to_string(script)?;
-        self.exec(&sql, Some(db)).await?;
+        let sql = std::fs::read(script)?;
+        // as long as a dump may take
+        self.exec_bytes(sql, Some(db), Duration::from_secs(1800)).await?;
         Ok(())
     }
 }

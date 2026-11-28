@@ -127,7 +127,7 @@ async fn run(e: &std::sync::Arc<Engine>, args: &[String]) -> tsm_core::CoreResul
         }
         ("project", "remove") => {
             reattach(e).await;
-            e.delete_project(a(2))?;
+            e.delete_project(a(2)).await?;
             println!("removed {} (files kept)", a(2));
         }
         ("project", "set-php") => {

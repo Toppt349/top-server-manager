@@ -86,6 +86,7 @@ impl Engine {
     /// initdb (first time) and start the managed PostgreSQL. Returns the
     /// administrator connection.
     pub async fn ensure_managed_postgres(&self) -> CoreResult<PgConn> {
+        let _one = self.service_start.lock().await;
         let postgres = self.pg_server_exe()?;
         let bin = postgres.parent().map(Path::to_path_buf).unwrap_or_default();
         let project = self.managed_pg_project();

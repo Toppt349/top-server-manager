@@ -145,6 +145,19 @@ fn htaccess_extras(project: &Project, web_root: &Path, notes: &mut Vec<String>) 
     ex
 }
 
+/// A free FastCGI port no other site was just given: php-cgi binds it only
+/// after it has started, so "is it free?" alone hands one port to two sites.
+fn reserve_fcgi_port(project_id: &str, web_port: u16) -> Option<u16> {
+    static GIVEN: std::sync::Mutex<BTreeMap<String, u16>> = std::sync::Mutex::new(BTreeMap::new());
+    let mut given = GIVEN.lock().unwrap();
+    given.remove(project_id);
+    let mut avoid: Vec<u16> = given.values().copied().collect();
+    avoid.push(web_port);
+    let port = crate::ports::find_free_tcp(9100, &avoid)?;
+    given.insert(project_id.to_string(), port);
+    Some(port)
+}
+
 pub fn base_env(project: &Project) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert("PORT".into(), project.port.to_string());
@@ -267,8 +280,7 @@ pub fn build_ext(
             };
             if let Some(caddy) = caddy {
                 let cgi = runtimes.companion(&php, "php-cgi.exe")?;
-                let fcgi = crate::ports::find_free_tcp(9100, &[project.port])
-                    .ok_or_else(|| CoreError::Other("no free FastCGI port".into()))?;
+                let fcgi = reserve_fcgi_port(&project.id, project.port).ok_or_else(|| CoreError::Other("no free FastCGI port".into()))?;
                 internal_ports.push(fcgi);
                 let mut a = vec!["-b".to_string(), format!("127.0.0.1:{fcgi}")];
                 if let Some(ini) = &ini {
@@ -376,6 +388,14 @@ pub fn build_ext(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_sites_never_get_the_same_fastcgi_port() {
+        let a = reserve_fcgi_port("test-a", 8001).unwrap();
+        let b = reserve_fcgi_port("test-b", 8002).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(reserve_fcgi_port("test-a", 8001), Some(a), "a restart may reuse its own");
+    }
     #[test]
     fn caddyfile_binds_localhost_and_blocks_secrets() {
         let p = Project { port: 8001, folder: PathBuf::from(r"D:\Games\UNO"), web_root: "public".into(), ..Default::default() };

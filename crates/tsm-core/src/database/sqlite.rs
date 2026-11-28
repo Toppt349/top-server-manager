@@ -117,6 +117,17 @@ pub fn backup(src: &Path, dest: &Path) -> CoreResult<()> {
     Ok(())
 }
 
+/// Fails unless SQLite's own check passes. Foreign key violations are allowed:
+/// many sites never enforce them.
+pub fn check_intact(path: &Path) -> CoreResult<()> {
+    let res: String = open(path, false)?.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    if res == "ok" {
+        Ok(())
+    } else {
+        Err(CoreError::Database(crate::tr!("ไฟล์สำรองเสียหาย: {res}", "The backup file is damaged: {res}")))
+    }
+}
+
 pub fn health(path: &Path) -> CoreResult<(bool, String)> {
     let conn = open(path, false)?;
     let res: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;

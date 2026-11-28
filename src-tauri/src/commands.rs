@@ -95,8 +95,8 @@ pub fn save_project(s: State<AppState>, project: Project) -> R<Project> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_project(s: State<AppState>, id: String) -> R<()> {
-    ok(s.engine.delete_project(&id))
+pub async fn delete_project(s: State<'_, AppState>, id: String) -> R<()> {
+    ok(s.engine.delete_project(&id).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -368,11 +368,8 @@ pub async fn firewall_add(s: State<'_, AppState>, id: String, profiles: String, 
     if tsm_core::hosting::FORBIDDEN_PUBLIC_PORTS.contains(&p.port) {
         return Err(err(CoreError::PermissionDenied("database ports are not opened in the firewall".into())));
     }
-    let name = tsm_core::network::firewall::rule_name(&p.name, p.port, fw_proto(&p));
-    ok(tsm_core::network::firewall::add(&name, fw_proto(&p), p.port, &profiles).await)?;
-    if p.protocol == Protocol::TcpUdp {
-        let n2 = tsm_core::network::firewall::rule_name(&p.name, p.port, "udp");
-        ok(tsm_core::network::firewall::add(&n2, "udp", p.port, &profiles).await)?;
+    for (name, proto) in tsm_core::network::firewall::rules_for(&p) {
+        ok(tsm_core::network::firewall::add(&name, proto, p.port, &profiles).await)?;
     }
     Ok(())
 }
@@ -380,7 +377,12 @@ pub async fn firewall_add(s: State<'_, AppState>, id: String, profiles: String, 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn firewall_remove(s: State<'_, AppState>, id: String) -> R<()> {
     let p = ok(s.engine.projects.get(&id))?;
-    ok(tsm_core::network::firewall::remove(&tsm_core::network::firewall::rule_name(&p.name, p.port, fw_proto(&p))).await)
+    for (name, _) in tsm_core::network::firewall::rules_for(&p) {
+        if tsm_core::network::firewall::exists(&name).await {
+            ok(tsm_core::network::firewall::remove(&name).await)?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]

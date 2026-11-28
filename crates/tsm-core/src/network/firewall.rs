@@ -20,6 +20,15 @@ pub fn rule_name(project_name: &str, port: u16, protocol: &str) -> String {
     format!("TOP Server Manager - {} ({}/{})", clean.trim(), port, protocol.to_ascii_uppercase())
 }
 
+/// `(rule name, protocol)` for every protocol a server listens with.
+pub fn rules_for(p: &crate::model::Project) -> Vec<(String, &'static str)> {
+    [("tcp", p.protocol.uses_tcp()), ("udp", p.protocol.uses_udp())]
+        .into_iter()
+        .filter(|(_, used)| *used)
+        .map(|(proto, _)| (rule_name(&p.name, p.port, proto), proto))
+        .collect()
+}
+
 fn validate_profiles(p: &str) -> CoreResult<()> {
     if p.split(',').all(|x| matches!(x, "private" | "domain" | "public")) && !p.is_empty() {
         Ok(())
