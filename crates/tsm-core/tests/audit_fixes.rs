@@ -1,10 +1,7 @@
 //! Regressions for data-loss and exposure bugs.
 mod common;
 use common::*;
-use std::sync::Arc;
-use tsm_core::hosting::providers::{LanProvider, MockProvider};
 use tsm_core::model::*;
-use tsm_core::paths::AppPaths;
 
 #[tokio::test]
 async fn imported_profile_cannot_name_a_stored_secret() {
@@ -61,21 +58,18 @@ async fn removing_a_crashed_server_closes_its_public_link() {
 
 #[tokio::test]
 async fn stop_sharing_on_lan_goes_back_to_this_pc_only() {
-    if !tsm_core::exposure::local_addresses().iter().any(|i| i.is_ipv4()) {
-        return;
-    }
     let root = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let e = tsm_core::Engine::build(AppPaths::rooted(root.path()), Some(vec![Arc::new(LanProvider::default()), Arc::new(MockProvider::default())]))
-        .await
-        .unwrap();
-    let p = e.projects.create(test_project("Lan", folder.path(), free_port(), &[])).unwrap();
-    e.quick_publish(&p.id, "lan", None, None, false, false).await.unwrap();
-    assert_eq!(e.projects.get(&p.id).unwrap().bind, BindMode::Lan);
+    let e = engine(root.path()).await;
+    let mut p = test_project("Lan", folder.path(), free_port(), &[]);
+    p.bind = BindMode::Lan;
+    let p = e.projects.create(p).unwrap();
+    // "shared on LAN" as saved by the app; really sharing needs a LAN adapter, which CI lacks
+    let saved = serde_json::json!({ "active": { p.id.clone(): ProviderId::Lan }, "mappings": [] });
+    std::fs::write(e.paths.hosting_state_file(), saved.to_string()).unwrap();
 
     e.hosting_stop(&p.id).await.unwrap();
     assert_eq!(e.projects.get(&p.id).unwrap().bind, BindMode::Localhost);
-    e.stop(&p.id, true).await.unwrap();
 }
 
 #[test]
