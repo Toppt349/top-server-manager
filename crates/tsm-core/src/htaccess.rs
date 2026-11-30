@@ -8,6 +8,8 @@
 //!   `%{REQUEST_FILENAME}.php -f`) → `rewrite` / `redir` / status
 //! * `Deny from all` / `Require all denied` in sub folders, `<Files>` /
 //!   `<FilesMatch>` deny blocks → 403
+//! * `<Files>` / `<FilesMatch>` grant blocks as exceptions to a folder deny
+//! * `RedirectMatch 403|404|410` → that status
 //! * `Header set|unset`, `DirectoryIndex`, `ErrorDocument 404|403|500 /page`
 //! * `php_value` / `php_flag` for common per-directory settings → php.ini
 //! * `Options`, `RewriteEngine`, `RewriteBase`, `<IfModule>` … understood/ignored
@@ -59,6 +61,8 @@ pub struct HtRewrite {
 pub struct CaddyExtras {
     /// Path regexps answered with 403.
     pub deny: Vec<String>,
+    /// Path regexps a folder deny does not apply to (`<Files>` + allow).
+    pub allow: Vec<String>,
     pub rewrites: Vec<HtRewrite>,
     /// (`Name`, value) to set, or (`-Name`, "") to remove.
     pub headers: Vec<(String, String)>,
@@ -85,16 +89,18 @@ const PHP_INI_ALLOWED: &[&str] = &[
     "mbstring.func_overload", "arg_separator.output", "auto_detect_line_endings", "precision", "serialize_precision",
 ];
 
-const SKIP_DIRS: &[&str] = &["vendor", "node_modules", ".git", ".svn", "storage", "cache", "tmp"];
+const SKIP_DIRS: &[&str] = &["node_modules", ".git", ".svn"];
+// shortcut: only their own .htaccess is read (they can hold thousands of folders); walk them if a deeper one matters
+const SHALLOW_DIRS: &[&str] = &["vendor", "storage", "cache", "tmp"];
 
 /// Find every `.htaccess` below `web_root` (bounded) and translate it.
 pub fn scan(web_root: &Path) -> (CaddyExtras, HtaccessReport) {
     let mut files = vec![];
-    collect(web_root, "/", 0, &mut files);
-    // deeper folders first: their rules are more specific
-    files.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.matches('/').count()));
     let mut ex = CaddyExtras::default();
     let mut rep = HtaccessReport::default();
+    collect(web_root, "/", 0, &mut files, &mut rep);
+    // deeper folders first: their rules are more specific
+    files.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.matches('/').count()));
     for (prefix, path) in files {
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let text = String::from_utf8_lossy(&bytes);
@@ -104,7 +110,7 @@ pub fn scan(web_root: &Path) -> (CaddyExtras, HtaccessReport) {
     (ex, rep)
 }
 
-fn collect(dir: &Path, prefix: &str, depth: u32, out: &mut Vec<(String, std::path::PathBuf)>) {
+fn collect(dir: &Path, prefix: &str, depth: u32, out: &mut Vec<(String, std::path::PathBuf)>, rep: &mut HtaccessReport) {
     if out.len() >= 100 {
         return;
     }
@@ -120,15 +126,29 @@ fn collect(dir: &Path, prefix: &str, depth: u32, out: &mut Vec<(String, std::pat
     subs.sort_by_key(|e| e.file_name());
     for e in subs.into_iter().take(500) {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name)) || !safe_segment(&name) {
+        if name.starts_with('.') || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
             continue;
         }
-        collect(&e.path(), &format!("{prefix}{name}/"), depth + 1, out);
+        let sub = format!("{prefix}{name}/");
+        if !safe_segment(&name) {
+            if e.path().join(".htaccess").is_file() {
+                let note = tr!("ชื่อโฟลเดอร์นี้แปลงไม่ได้ กฎบล็อกข้างในไม่ทำงาน", "Folder name not supported: its block rules are NOT applied");
+                rep.unsupported.push(HtRule { file: sub, line: 0, text: ".htaccess".into(), note });
+            }
+        } else if SHALLOW_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+            let f = e.path().join(".htaccess");
+            if f.is_file() && out.len() < 100 {
+                out.push((sub, f));
+            }
+        } else {
+            collect(&e.path(), &sub, depth + 1, out, rep);
+        }
     }
 }
 
 fn safe_segment(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '~')) && s != ".."
+    // goes inside a backquoted Caddyfile regex, where braces would be placeholders
+    !s.is_empty() && s != ".." && !s.chars().any(|c| c.is_control() || matches!(c, '`' | '"' | '{' | '}'))
 }
 
 /// Split a directive line into words, honouring double quotes.
@@ -162,6 +182,12 @@ fn is_deny(line: &str) -> bool {
     let l = line.to_ascii_lowercase();
     let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
     l == "deny from all" || l == "require all denied"
+}
+/// An actual grant (`Order …` and `Satisfy …` alone grant nothing).
+fn is_grant(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
+    l == "allow from all" || l == "require all granted"
 }
 fn is_allow(line: &str) -> bool {
     let l = line.to_ascii_lowercase();
@@ -207,6 +233,45 @@ fn files_match_re(re: &str) -> Option<String> {
     Some(s)
 }
 
+/// A `<FilesMatch>` pattern for an *allow* must never reach into another folder:
+/// `.` becomes `[^/]`, and anything that could match `/` is refused.
+fn one_segment(re: &str) -> Option<String> {
+    let (start, body) = re.strip_prefix('^').map_or(("", re), |b| ("^", b));
+    let (end, body) = body.strip_suffix('$').map_or(("", body), |b| ("$", b));
+    let mut out = String::new();
+    let mut class = false;
+    let mut prev = ' ';
+    let mut it = body.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' => {
+                let n = it.next()?;
+                if !(matches!(n, 'd' | 'w' | 's') || !class && matches!(n, '.' | '-' | '_')) {
+                    return None;
+                }
+                out.push('\\');
+                out.push(n);
+            }
+            '[' if !class => {
+                class = true;
+                out.push(c);
+            }
+            ']' if class => {
+                class = false;
+                out.push(c);
+            }
+            '-' if class && prev == '-' => return None,
+            c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') => out.push(c),
+            '?' if prev == '(' => return None,
+            '(' | ')' | '|' | '?' | '*' | '+' | '{' | '}' | ',' if !class => out.push(c),
+            '.' if !class => out.push_str("[^/]"),
+            _ => return None,
+        }
+        prev = c;
+    }
+    Some(format!("{start}{out}{end}"))
+}
+
 fn valid_caddy_token(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '`' | '"' | '{' | '}' | '#'))
 }
@@ -223,8 +288,11 @@ struct Cond {
 fn translate(text: &str, prefix: &str, ex: &mut CaddyExtras, rep: &mut HtaccessReport) {
     let mut rewrite_base: Option<String> = None;
     let mut conds: Vec<(usize, String)> = vec![];
-    let mut block: Option<(usize, String, Option<String>)> = None; // (line, header text, deny regex)
+    let mut block: Option<(usize, String, Option<String>, Option<String>)> = None; // (line, header text, deny regex, allow regex)
     let mut block_deny = false;
+    let mut block_allow = false;
+    // inside `<If>`, `<Limit>` …: a grant there is conditional
+    let mut conditional = 0u32;
     let mut block_other: Vec<(usize, String)> = vec![];
     let push = |kind: u8, line: usize, t: &str, note: String, rep: &mut HtaccessReport| {
         let r = HtRule { file: prefix.to_string(), line, text: t.chars().take(300).collect(), note };
@@ -262,7 +330,7 @@ fn translate(text: &str, prefix: &str, ex: &mut CaddyExtras, rep: &mut HtaccessR
         let d = first.to_ascii_lowercase();
 
         // ---- <Files> / <FilesMatch> blocks
-        if let Some((bline, header, re)) = &block {
+        if let Some((bline, header, re, allow_re)) = &block {
             if d.starts_with("</files") {
                 if block_deny {
                     match re {
@@ -272,16 +340,30 @@ fn translate(text: &str, prefix: &str, ex: &mut CaddyExtras, rep: &mut HtaccessR
                         }
                         None => push(2, *bline, header, tr!("รูปแบบชื่อไฟล์นี้แปลงไม่ได้", "File pattern could not be translated"), rep),
                     }
+                } else if block_allow && block_other.is_empty() && conditional == 0 {
+                    match allow_re {
+                        Some(r) => {
+                            ex.allow.push(format!("(?i)^{}(?:.*/)?{r}", rx_prefix(prefix)));
+                            push(0, *bline, header, tr!("ไฟล์เหล่านี้ยังเปิดได้แม้โฟลเดอร์แม่ถูกบล็อก", "These files stay reachable inside a blocked folder"), rep);
+                        }
+                        None => push(2, *bline, header, tr!("รูปแบบนี้ใช้เป็นข้อยกเว้นไม่ได้ ยังถูกบล็อก", "Pattern cannot be used as an exception; still blocked"), rep),
+                    }
                 }
                 for (l, t) in block_other.drain(..) {
                     push(2, l, &t, tr!("คำสั่งในบล็อก <Files> แปลงไม่ได้", "Directive inside <Files> is not supported"), rep);
                 }
                 block = None;
                 block_deny = false;
+                block_allow = false;
+                continue;
+            }
+            if d.starts_with("<ifmodule") || d.starts_with("</ifmodule") {
                 continue;
             }
             if is_deny(line) {
                 block_deny = true;
+            } else if is_grant(line) {
+                block_allow = true;
             } else if d == "header" {
                 match (parse_header(&w), re) {
                     (HeaderOp::Op(k, v), Some(r)) => {
@@ -303,14 +385,17 @@ fn translate(text: &str, prefix: &str, ex: &mut CaddyExtras, rep: &mut HtaccessR
             let is_match = d.starts_with("<filesmatch") || w.get(1).map(|s| s == "~").unwrap_or(false);
             let arg = if w.get(1).map(|s| s == "~").unwrap_or(false) { w.get(2).map(|s| s.trim_end_matches('>').to_string()).unwrap_or_default() } else { arg };
             let re = if is_match { files_match_re(&arg) } else { glob_re(&arg).map(|g| format!("{g}$")) };
-            block = Some((no, line.to_string(), re));
+            let allow_re = if is_match { one_segment(&arg).and_then(|a| files_match_re(&a)) } else { re.clone() };
+            block = Some((no, line.to_string(), re, allow_re));
             block_deny = false;
+            block_allow = false;
             continue;
         }
         if d.starts_with("<ifmodule") || d.starts_with("</ifmodule") {
             continue;
         }
         if d.starts_with('<') {
+            conditional = if d.starts_with("</") { conditional.saturating_sub(1) } else { conditional + 1 };
             push(2, no, line, tr!("บล็อกนี้แปลงไม่ได้", "Block is not supported"), rep);
             continue;
         }
@@ -336,13 +421,33 @@ fn translate(text: &str, prefix: &str, ex: &mut CaddyExtras, rep: &mut HtaccessR
                     if prefix == "/" {
                         push(2, no, line, tr!("ห้ามเข้าทั้งเว็บ — ไม่ได้นำมาใช้ เพราะจะทำให้เปิดเว็บไม่ได้เลย", "Blocks the whole site – not applied"), rep);
                     } else {
-                        ex.deny.push(format!("^{}", rx_prefix(prefix)));
+                        ex.deny.push(format!("(?i)^{}", rx_prefix(prefix)));
                         push(0, no, line, tr!("ห้ามเข้าโฟลเดอร์ {} (ตอบ 403)", "Folder {} blocked (403)", prefix), rep);
                     }
                 } else if is_allow(line) {
                     push(1, no, line, tr!("ไม่จำเป็น", "Not needed"), rep);
                 } else {
                     push(2, no, line, tr!("เงื่อนไขการเข้าถึงนี้แปลงไม่ได้ (เช่นจำกัด IP)", "Access rule not supported (e.g. IP limits)"), rep);
+                }
+            }
+            "redirectmatch" => {
+                let code = match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                    Some("403") => Some(403),
+                    Some("404") => Some(404),
+                    Some("410") | Some("gone") => Some(410),
+                    _ => None,
+                };
+                let re = w.get(2).cloned().unwrap_or_default();
+                // it matches the whole URL path; in a sub folder it must name that folder
+                let inside = prefix == "/" || re.starts_with(&format!("^{prefix}"));
+                let ok = w.len() == 3 && inside && !re.chars().any(|c| c.is_control() || c == '`') && regex::Regex::new(&format!("(?i){re}")).is_ok();
+                match code {
+                    Some(c) if ok => {
+                        ex.rewrites.push(HtRewrite { regex: re, case_insensitive: true, not_files: vec![], files: vec![], action: HtAction::Status(c) });
+                        push(0, no, line, tr!("ตอบกลับ {}", "Responds {}", c), rep);
+                    }
+                    Some(_) => push(2, no, line, tr!("กฎบล็อกนี้ถูกข้าม ที่อยู่นี้ยังเปิดได้", "Block rule skipped: these addresses stay open"), rep),
+                    None => push(2, no, line, tr!("RedirectMatch แบบนี้ยังไม่รองรับ", "This RedirectMatch form is not supported"), rep),
                 }
             }
             "directoryindex" => {
@@ -569,6 +674,8 @@ fn rewrite_rule(w: &[String], prefix: &str, base: &str, conds: &[(usize, String)
     if target.contains("%{") || target.contains("%1") {
         return Err(tr!("ปลายทางที่ใช้ตัวแปรของ Apache ยังไม่รองรับ", "Targets using Apache variables are not supported"));
     }
+    // Windows serves /Secret and /secret alike, so a block must match both
+    ci |= status.is_some();
     let action = if let Some(s) = status {
         HtAction::Status(s)
     } else {
@@ -614,7 +721,15 @@ pub fn caddy_lines(ex: &CaddyExtras) -> String {
     let mut s = String::new();
     if !ex.deny.is_empty() {
         for (i, r) in ex.deny.iter().enumerate() {
-            s.push_str(&format!("\t@htdeny{i} path_regexp htdeny{i} `{r}`\n\trespond @htdeny{i} 403\n"));
+            // folder rules end in `/`; allows from that folder or below are exceptions
+            let allowed: Vec<String> = ex.allow.iter().filter(|a| r.ends_with('/') && a.starts_with(r.as_str())).map(|a| format!("(?:{a})")).collect();
+            if allowed.is_empty() {
+                s.push_str(&format!("\t@htdeny{i} path_regexp htdeny{i} `{r}`\n"));
+            } else {
+                // real files only: `x.php/a.jpg` would otherwise run x.php
+                s.push_str(&format!("\t@htdeny{i} {{\n\t\tpath_regexp htdeny{i} `{r}`\n\t\tnot {{\n\t\t\tpath_regexp htallow{i} `{}`\n\t\t\tfile {{path}}\n\t\t}}\n\t}}\n", allowed.join("|")));
+            }
+            s.push_str(&format!("\trespond @htdeny{i} 403\n"));
         }
     }
     for (i, r) in ex.rewrites.iter().enumerate() {
@@ -728,7 +843,7 @@ mod tests {
         assert!(bad.iter().any(|t| t.contains("[P]")));
 
         let (ex, rep) = run("Deny from all\n", "/includes/");
-        assert_eq!(ex.deny, vec!["^/includes/"]);
+        assert_eq!(ex.deny, vec!["(?i)^/includes/"]);
         assert_eq!(rep.applied.len(), 1);
         // whole-site deny is never applied
         let (ex, rep) = run("Require all denied\n", "/");
@@ -760,5 +875,64 @@ mod tests {
         let (ex, _) = run("RewriteRule ^(.*)$ index.php [L]\n", "/blog/");
         assert_eq!(ex.rewrites[0].regex, "^/blog/(.*)$");
         assert_eq!(ex.rewrites[0].action, HtAction::Rewrite("/blog/index.php".into()));
+    }
+
+    #[test]
+    fn blocks_ignore_letter_case() {
+        let (ex, _) = run("Require all denied\n", "/uploads/");
+        let re = regex::Regex::new(&ex.deny[0]).unwrap();
+        assert!(re.is_match("/Uploads/a.jpg") && re.is_match("/UPLOADS/a.jpg"));
+        let (ex, _) = run("RewriteRule ^secret - [F]\nRewriteRule ^gone - [G]\nRewriteRule ^a$ /b\n", "/");
+        assert_eq!(ex.rewrites.iter().map(|r| r.case_insensitive).collect::<Vec<_>>(), [true, true, false]);
+    }
+
+    #[test]
+    fn child_file_allow_is_an_exception_to_parent_folder_deny() {
+        let mut ex = CaddyExtras::default();
+        let mut rep = HtaccessReport::default();
+        let allow = "<FilesMatch \"\\.(jpg|png)$\">\n<IfModule mod_authz_core.c>\nRequire all granted\n</IfModule>\n</FilesMatch>\n";
+        translate(allow, "/uploads/avatars/", &mut ex, &mut rep);
+        translate("Require all denied\n", "/uploads/avatars/private/", &mut ex, &mut rep);
+        translate("Require all denied\n", "/uploads/", &mut ex, &mut rep);
+        translate("<Files \"x.jpg\">\nRequire all denied\n</Files>\n", "/", &mut ex, &mut rep);
+        assert!(rep.unsupported.is_empty(), "{:?}", rep.unsupported);
+        let c = caddy_lines(&ex);
+        // only the /uploads/ folder deny gets the exception: not the deeper deny, not the file deny
+        assert_eq!(c.matches("not {").count(), 1, "{c}");
+        assert!(c.contains("`(?i)^/uploads/`\n\t\tnot {\n"), "{c}");
+        assert!(c.contains("file {path}\n"), "{c}");
+        // not an allow: only "Order", a conditional grant, or a pattern that could span folders
+        for t in ["<Files a.jpg>\nOrder deny,allow\n</Files>\n", "<Files a.jpg>\n<If \"x\">\nRequire all granted\n</If>\n</Files>\n", "<FilesMatch \"^a[^x]*$\">\nRequire all granted\n</FilesMatch>\n", "<FilesMatch \"a[\\.-9]b\">\nRequire all granted\n</FilesMatch>\n", "<FilesMatch \"a[--9]b\">\nRequire all granted\n</FilesMatch>\n", "<If \"x\">\n<Files a.jpg>\nRequire all granted\n</Files>\n</If>\n"] {
+            assert!(run(t, "/u/").0.allow.is_empty(), "{t}");
+        }
+        let a = run("<FilesMatch \"^a.*\">\nAllow from all\n</FilesMatch>\n", "/u/").0.allow;
+        let re = regex::Regex::new(&a[0]).unwrap();
+        assert!(re.is_match("/u/abc") && !re.is_match("/u/adir/secret.txt"), "{}", a[0]);
+    }
+
+    #[test]
+    fn redirect_match_blocks_are_translated_or_reported() {
+        let (ex, rep) = run("RedirectMatch 404 /\\.git\nRedirectMatch 403 ^/private/\nRedirectMatch gone ^/old$\n", "/");
+        assert!(rep.unsupported.is_empty(), "{:?}", rep.unsupported);
+        assert_eq!(ex.rewrites.iter().map(|r| r.action.clone()).collect::<Vec<_>>(), [HtAction::Status(404), HtAction::Status(403), HtAction::Status(410)]);
+        assert!(ex.rewrites.iter().all(|r| r.case_insensitive));
+        // sub folder: only when the pattern itself stays inside the folder
+        assert_eq!(run("RedirectMatch 403 ^/sub/x\n", "/sub/").0.rewrites.len(), 1);
+        for (t, p) in [("RedirectMatch 403 secret\n", "/sub/"), ("RedirectMatch 403 ^/a(?!b)\n", "/"), ("RedirectMatch 301 ^/a /b\n", "/")] {
+            let (ex, rep) = run(t, p);
+            assert!(ex.rewrites.is_empty() && rep.unsupported.len() == 1, "{t}");
+        }
+    }
+
+    #[test]
+    fn rules_in_cache_and_non_ascii_folders_are_not_lost() {
+        let root = tempfile::tempdir().unwrap();
+        for d in ["storage", "cache", "tmp", "vendor", "ไฟล์ ลับ", "a{b}"] {
+            std::fs::create_dir_all(root.path().join(d)).unwrap();
+            std::fs::write(root.path().join(d).join(".htaccess"), "Require all denied\n").unwrap();
+        }
+        let (ex, rep) = scan(root.path());
+        assert_eq!(ex.deny.len(), 5, "{:?}", ex.deny);
+        assert!(rep.unsupported.iter().any(|r| r.file.contains("a{b}")), "{:?}", rep.unsupported);
     }
 }

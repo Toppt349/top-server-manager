@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.7
+
+Security fixes for websites that use `.htaccess` (Apache compatibility). Stop and start those websites after updating.
+
+### English
+- **Security:** blocked folders and `[F]` / `[G]` rules now ignore letter case (`/Uploads/...` was served when `/uploads/` was blocked).
+- **Security:** block rules in `storage`, `cache`, `tmp`, `vendor` and in folders with non-English names are no longer ignored.
+- `RedirectMatch 403`, `404` and `gone` are supported; a block rule that cannot be translated is reported.
+- `<FilesMatch>` with "allow" in a sub folder works again inside a blocked folder (for example profile pictures).
+
+### ภาษาไทย
+- **ความปลอดภัย:** โฟลเดอร์ที่ถูกบล็อกและกฎ `[F]` / `[G]` ไม่แยกตัวพิมพ์ใหญ่เล็กแล้ว (เดิมบล็อก `/uploads/` แต่ `/Uploads/...` ยังเปิดได้)
+- **ความปลอดภัย:** กฎบล็อกใน `storage`, `cache`, `tmp`, `vendor` และโฟลเดอร์ชื่อภาษาไทยไม่ถูกข้ามอีก
+- รองรับ `RedirectMatch 403`, `404` และ `gone` ถ้าแปลงกฎบล็อกไม่ได้จะแจ้งเตือน
+- `<FilesMatch>` ที่อนุญาตไฟล์ในโฟลเดอร์ย่อยใช้ได้แล้ว (เช่น รูปโปรไฟล์)
+
 ## 2.0.6
 
 ### English
