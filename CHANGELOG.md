@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.8
+
+### English
+- **Security:** after an update, or when the app is reopened, websites still running with old rules are restarted automatically.
+- Websites now keep an access log (`<id>.access.log`, 10 MB x 5 files): time, address (including Cf-Connecting-Ip), method, path and status. Cookies, headers and query strings are not recorded.
+- Fixed: `<FilesMatch "\.(?i:jpg|png)$">` allow rules work inside a blocked folder (profile pictures).
+- Duplicate `.htaccess` rules are no longer written twice.
+
+### ภาษาไทย
+- **ความปลอดภัย:** หลังอัปเดตหรือเปิดโปรแกรมใหม่ เว็บที่ยังรันด้วยกฎเก่าจะถูกเริ่มใหม่ให้อัตโนมัติ
+- เว็บมี access log แล้ว (`<id>.access.log` ขนาด 10 MB x 5 ไฟล์) เก็บเวลา IP (รวม Cf-Connecting-Ip) เมธอด path และสถานะ ไม่เก็บคุกกี้ header และ query string
+- แก้: กฎอนุญาต `<FilesMatch "\.(?i:jpg|png)$">` ใช้ได้ในโฟลเดอร์ที่ถูกบล็อก (รูปโปรไฟล์)
+- กฎ `.htaccess` ที่ซ้ำกันไม่ถูกเขียนสองรอบ
+
 ## 2.0.7
 
 Security fixes for websites that use `.htaccess` (Apache compatibility). Stop and start those websites after updating.

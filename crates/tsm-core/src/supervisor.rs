@@ -507,6 +507,10 @@ impl Supervisor {
         reattached
     }
 
+    pub fn records(&self) -> Vec<ProcessRecord> {
+        self.registry.load()
+    }
+
     pub fn running_ids(&self) -> Vec<String> {
         self.states().into_iter().filter(|s| s.status != ServerStatus::Stopped && s.status != ServerStatus::Error).map(|s| s.project_id).collect()
     }

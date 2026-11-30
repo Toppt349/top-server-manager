@@ -41,6 +41,9 @@ pub struct ProcessRecord {
     pub job_name: Option<String>,
     pub log_file: PathBuf,
     pub started_at: String,
+    /// App version that started it (empty: 2.0.7 or older).
+    #[serde(default)]
+    pub app_version: String,
 }
 
 pub struct RunningProcess {
@@ -229,6 +232,7 @@ pub async fn spawn(project_id: &str, spec: &UnitSpec, opts: &SpawnOptions) -> Co
             job_name: None,
             log_file: spec.log_file.clone(),
             started_at: crate::util::now_iso(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
         },
         #[cfg(windows)]
         job,

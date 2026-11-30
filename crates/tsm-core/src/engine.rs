@@ -193,10 +193,41 @@ impl Engine {
         }
         let reattached = self.supervisor.reattach_all(&all).await;
         self.metrics.spawn(Arc::clone(&self.supervisor), Arc::clone(&self.projects), Arc::clone(&self.metrics_interval));
+        let records = self.supervisor.records();
+        let stale: Vec<String> = self
+            .projects
+            .list()
+            .iter()
+            .filter(|p| reattached.contains(&p.id) && records.iter().any(|r| r.project_id == p.id && r.unit == "caddy" && self.rules_outdated(p, r)))
+            .map(|p| p.id.clone())
+            .collect();
         // Restore hosting for servers that are still running.
         let persist = self.load_persist();
+        // A web server still running with old rules may serve what is now
+        // blocked: restart it (if the start fails it stays stopped).
+        for id in &stale {
+            let me = Arc::clone(self);
+            let id = id.clone();
+            let restore_hosting = persist.active.contains_key(&id);
+            tokio::spawn(async move {
+                me.logs.system(&id, tr!("โปรแกรมหรือกฎของเว็บเปลี่ยนไป กำลังเริ่มเว็บใหม่", "The app or the site rules changed: restarting the website"));
+                if let Err(e) = me.stop_cleanly(&id).await {
+                    me.logs.system(&id, format!("ERROR: still running with OLD rules, stop it by hand: {e}"));
+                    return;
+                }
+                if let Err(e) = me.start(&id).await {
+                    me.logs.system(&id, format!("ERROR: restart failed: {e}"));
+                    return;
+                }
+                if restore_hosting && me.wait_running(&id, 180).await.is_ok() {
+                    if let Err(e) = me.hosting_start(&id).await {
+                        me.logs.system(&id, format!("WARN: could not restore public link: {e}"));
+                    }
+                }
+            });
+        }
         for (pid, _prov) in persist.active.iter() {
-            if reattached.contains(pid) {
+            if reattached.contains(pid) && !stale.contains(pid) {
                 let me = Arc::clone(self);
                 let pid = pid.clone();
                 tokio::spawn(async move {
@@ -241,6 +272,20 @@ impl Engine {
         self.spawn_alert_monitor();
         self.spawn_mail_catcher();
         reattached
+    }
+
+    /// True when a running web server was started by another app version, or the
+    /// configuration it loaded differs from what would be generated now.
+    pub fn rules_outdated(&self, p: &Project, caddy: &crate::process::ProcessRecord) -> bool {
+        if caddy.app_version != env!("CARGO_PKG_VERSION") {
+            return true;
+        }
+        let Ok(old) = std::fs::read_to_string(self.paths.generated_dir().join(&p.id).join("Caddyfile")) else {
+            return true;
+        };
+        let fcgi = old.split("php_fastcgi 127.0.0.1:").nth(1).and_then(|r| r.split_whitespace().next()?.parse().ok());
+        let extras = crate::launcher::extras_for(p, &self.paths, &mut vec![]);
+        crate::launcher::caddyfile_ext(p, fcgi, &extras) != old
     }
 
     /// Called when the UI exits.

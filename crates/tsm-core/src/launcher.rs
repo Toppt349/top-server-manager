@@ -23,6 +23,25 @@ pub fn caddyfile(project: &Project, fcgi_port: Option<u16>) -> String {
     caddyfile_ext(project, fcgi_port, &crate::htaccess::CaddyExtras::default())
 }
 
+/// JSON log lines without headers (cookies, tokens, passwords) or query strings.
+fn log_filter(tab: &str) -> String {
+    [
+        "format filter {",
+        "\twrap json",
+        "\tfields {",
+        "\t\trequest>uri regexp \\?.* \"\"",
+        "\t\trequest>headers delete",
+        "\t\trequest>tls delete",
+        "\t\tresp_headers delete",
+        "\t\tuser_id delete",
+        "\t}",
+        "}",
+    ]
+    .iter()
+    .map(|l| format!("{tab}{l}\n"))
+    .collect()
+}
+
 /// Backup, swap, temporary and log files that must never be downloadable.
 const LEFTOVER_RE: &str = r"(?i)(\.(bak|backup|old|orig|save|sav|swp|swo|tmp|temp|log|dist)|~)$";
 
@@ -33,9 +52,16 @@ pub fn caddyfile_ext(project: &Project, fcgi_port: Option<u16>, extras: &crate::
         BindMode::Lan => "",
     };
     let mut s = String::new();
-    s.push_str("{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n\tskip_install_trust\n}\n\n");
+    s.push_str("{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n\tskip_install_trust\n");
+    // error messages carry the request too
+    s.push_str(&format!("\tlog default {{\n{}\t}}\n}}\n\n", log_filter("\t\t")));
     s.push_str(&format!("http://:{} {{\n", project.port));
     s.push_str(bind);
+    if let Some(file) = &extras.access_log {
+        s.push_str(&format!("\tlog {{\n\t\toutput file \"{}\" {{\n\t\t\troll_size 10MiB\n\t\t\troll_keep 5\n\t\t}}\n{}\t}}\n", fwd(file), log_filter("\t\t")));
+        // the visitor's address behind a Cloudflare tunnel
+        s.push_str("\tlog_append cf_connecting_ip {header.Cf-Connecting-Ip}\n");
+    }
     s.push_str(&format!("\troot * \"{}\"\n", fwd(&project.web_root_path())));
     s.push_str("\t@blocked {\n\t\tpath /.* /*/.* /.env* /.git* /topserver.json /composer.* /vendor/* *.sqlite *.sqlite3 *.db *.sql /storage/* /database/*\n\t}\n");
     s.push_str("\trespond @blocked 404\n");
@@ -126,6 +152,13 @@ fn php_ini_overrides(project_id: &str, extra_env: &BTreeMap<String, String>, ext
         s.push_str(&format!("{k} = \"{v}\"\r\n"));
     }
     (!s.is_empty()).then_some(s)
+}
+
+/// Everything a site's Caddyfile gets beyond its settings.
+pub fn extras_for(project: &Project, paths: &AppPaths, notes: &mut Vec<String>) -> crate::htaccess::CaddyExtras {
+    let mut ex = htaccess_extras(project, &project.web_root_path(), notes);
+    ex.access_log = Some(paths.project_log_file(&project.id, "access"));
+    ex
 }
 
 fn htaccess_extras(project: &Project, web_root: &Path, notes: &mut Vec<String>) -> crate::htaccess::CaddyExtras {
@@ -256,7 +289,7 @@ pub fn build_ext(
             if !web_root.is_dir() {
                 return Err(CoreError::InvalidConfig(format!("web root does not exist: {}", web_root.display())));
             }
-            let mut extras = htaccess_extras(project, &web_root, &mut notes);
+            let mut extras = extras_for(project, paths, &mut notes);
             extras.deny.extend(extra_deny.iter().cloned());
             // mysqli/PDO get the managed DB port (and .htaccess php_value
             // settings) without touching project files: an extra ini file
@@ -314,7 +347,7 @@ pub fn build_ext(
             let dir = paths.generated_dir().join(&project.id);
             std::fs::create_dir_all(&dir)?;
             let cf = dir.join("Caddyfile");
-            let extras = htaccess_extras(project, &project.web_root_path(), &mut notes);
+            let extras = extras_for(project, paths, &mut notes);
             std::fs::write(&cf, caddyfile_ext(project, None, &extras))?;
             unit("caddy", caddy, vec!["run".into(), "--config".into(), cf.display().to_string(), "--adapter".into(), "caddyfile".into()], dir, false, BTreeMap::new());
         }
@@ -388,6 +421,17 @@ pub fn build_ext(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_log_rotates_and_leaves_secrets_out() {
+        let p = Project { kind: ServerKind::StaticWebsite, port: 8001, ..Default::default() };
+        let extras = crate::htaccess::CaddyExtras { access_log: Some(PathBuf::from(r"C:\logs\x.access.log")), ..Default::default() };
+        let c = caddyfile_ext(&p, None, &extras);
+        for want in ["output file \"C:/logs/x.access.log\"", "roll_size", "roll_keep", "request>headers delete", "resp_headers delete", "request>uri regexp", "log_append cf_connecting_ip"] {
+            assert!(c.contains(want), "{want} missing in:\n{c}");
+        }
+        assert!(!caddyfile(&p, None).contains("output file"));
+    }
 
     #[test]
     fn two_sites_never_get_the_same_fastcgi_port() {

@@ -173,6 +173,7 @@ async fn reattach_after_app_restart_and_ownership_check() {
         job_name: None,
         log_file: root.path().join("x.log"),
         started_at: String::new(),
+        app_version: String::new(),
     };
     assert!(!tsm_core::process::verify_ownership(&fake));
     assert!(tsm_core::process::reattach(&fake).is_none());

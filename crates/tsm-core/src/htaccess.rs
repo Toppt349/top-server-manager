@@ -71,6 +71,8 @@ pub struct CaddyExtras {
     pub index: Vec<String>,
     pub error_pages: Vec<(u16, String)>,
     pub php_ini: Vec<(String, String)>,
+    /// Where visitors' requests are logged (not from `.htaccess`).
+    pub access_log: Option<std::path::PathBuf>,
 }
 
 impl CaddyExtras {
@@ -241,9 +243,18 @@ fn one_segment(re: &str) -> Option<String> {
     let mut out = String::new();
     let mut class = false;
     let mut prev = ' ';
-    let mut it = body.chars();
+    let mut it = body.chars().peekable();
     while let Some(c) = it.next() {
         match c {
+            // only `(?:` and `(?i:`; neither can make anything match `/`
+            '(' if !class && it.peek() == Some(&'?') => {
+                it.next();
+                let flag = it.next_if_eq(&'i');
+                it.next_if_eq(&':')?;
+                out.push_str(if flag.is_some() { "(?i:" } else { "(?:" });
+                prev = ':';
+                continue;
+            }
             '\\' => {
                 let n = it.next()?;
                 if !(matches!(n, 'd' | 'w' | 's') || !class && matches!(n, '.' | '-' | '_')) {
@@ -262,7 +273,6 @@ fn one_segment(re: &str) -> Option<String> {
             }
             '-' if class && prev == '-' => return None,
             c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') => out.push(c),
-            '?' if prev == '(' => return None,
             '(' | ')' | '|' | '?' | '*' | '+' | '{' | '}' | ',' if !class => out.push(c),
             '.' if !class => out.push_str("[^/]"),
             _ => return None,
@@ -526,6 +536,9 @@ fn translate(text: &str, prefix: &str, ex: &mut CaddyExtras, rep: &mut HtaccessR
             _ => push(2, no, line, tr!("คำสั่งนี้ไม่รองรับ", "Directive not supported"), rep),
         }
     }
+    // both branches of `<IfModule x>` / `<IfModule !x>` often say the same
+    let mut seen = std::collections::HashSet::new();
+    ex.deny.retain(|d| seen.insert(d.clone()));
     for (l, t) in conds {
         push(2, l, &t, tr!("RewriteCond ที่ไม่มี RewriteRule ตามหลัง", "RewriteCond without a RewriteRule"), rep);
     }
@@ -734,7 +747,7 @@ pub fn caddy_lines(ex: &CaddyExtras) -> String {
     }
     for (i, r) in ex.rewrites.iter().enumerate() {
         let name = format!("ht{i}");
-        s.push_str(&format!("\t@{name} {{\n\t\tpath_regexp {name} `{}{}`\n", if r.case_insensitive { "(?i)" } else { "" }, r.regex));
+        s.push_str(&format!("\t@{name} {{\n\t\tpath_regexp {name} `{}{}`\n", if r.case_insensitive && !r.regex.starts_with("(?i)") { "(?i)" } else { "" }, r.regex));
         if !r.not_files.is_empty() {
             s.push_str(&format!("\t\tnot file {}\n", r.not_files.join(" ")));
         }
@@ -911,6 +924,34 @@ mod tests {
     }
 
     #[test]
+    fn case_insensitive_groups_are_allowed_in_exceptions() {
+        let htaccess = "<FilesMatch \"\\.(?i:jpe?g|png|gif|webp|ico)$\">\n<IfModule mod_authz_core.c>\nRequire all granted\n</IfModule>\n</FilesMatch>\n";
+        let (ex, rep) = run(htaccess, "/uploads/avatars/");
+        assert!(rep.unsupported.is_empty(), "{:?}", rep.unsupported);
+        assert_eq!(ex.allow.len(), 1);
+        let re = regex::Regex::new(&ex.allow[0]).unwrap();
+        assert!(re.is_match("/uploads/avatars/a.JPG") && re.is_match("/Uploads/Avatars/a.jpg"));
+        for blocked in ["/uploads/avatars/a.php", "/uploads/files/a.jpg", "/uploads/avatars.jpg", "/uploads/a.jpg"] {
+            assert!(!re.is_match(blocked), "{blocked}");
+        }
+        assert_eq!(one_segment("(?:a|b).(?i:c)").as_deref(), Some("(?:a|b)[^/](?i:c)"));
+        for bad in ["(?s:a.b)", "(?x:a)", "a(?!b)", "(?=a)", "(?i)a", "(?i-u:a)", "(?is:a)", "(?P<n>a)", "(?", "(?i", "[(?:/]"] {
+            assert_eq!(one_segment(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn generated_rules_are_not_doubled() {
+        let t = "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\nRewriteRule (?i)/DB/ - [F]\n";
+        let (ex, rep) = run(t, "/x/");
+        assert_eq!(ex.deny, vec!["(?i)^/x/"]);
+        assert_eq!(rep.applied.len(), 3);
+        let (ex, _) = run("RedirectMatch 403 (?i)/DB/\n", "/");
+        let c = caddy_lines(&ex);
+        assert!(c.contains("`(?i)/DB/`") && !c.contains("(?i)(?i)"), "{c}");
+    }
+
+    #[test]
     fn redirect_match_blocks_are_translated_or_reported() {
         let (ex, rep) = run("RedirectMatch 404 /\\.git\nRedirectMatch 403 ^/private/\nRedirectMatch gone ^/old$\n", "/");
         assert!(rep.unsupported.is_empty(), "{:?}", rep.unsupported);
@@ -927,7 +968,7 @@ mod tests {
     #[test]
     fn rules_in_cache_and_non_ascii_folders_are_not_lost() {
         let root = tempfile::tempdir().unwrap();
-        for d in ["storage", "cache", "tmp", "vendor", "ไฟล์ ลับ", "a{b}"] {
+        for d in ["storage", "cache", "tmp", "vendor", "ไฟล์ ลับ", "a{b}", "node_modules"] {
             std::fs::create_dir_all(root.path().join(d)).unwrap();
             std::fs::write(root.path().join(d).join(".htaccess"), "Require all denied\n").unwrap();
         }
