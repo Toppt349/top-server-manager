@@ -48,12 +48,14 @@ async fn sqlite_create_migrate_idempotent_and_preserve_data() {
     assert!(!tsm_core::security::path_is_within(&db, &p.web_root_path()), "db must be outside web root");
     assert!(!db.exists());
 
-    // trusted manifest + local => runs without approval
+    // SQL from the project folder waits for the user's OK
     let plan = e.db.plan(&ctx).await.unwrap();
     assert_eq!(plan.pending.len(), 2);
-    assert!(!plan.requires_approval, "{:?}", plan.approval_reasons);
-    let out = e.db.setup(&ctx, None).await.unwrap();
-    assert!(out.created_database);
+    assert!(plan.requires_approval);
+    assert_eq!(e.db.setup(&ctx, None).await.unwrap_err().code(), "approval_required");
+    assert!(!db.is_file() || !tsm_core::database::sqlite::has_user_data(&db), "nothing ran before approval");
+    let out = approve(&e, &ctx).await.unwrap();
+    assert_eq!(out.applied.len(), 2);
     assert_eq!(out.applied, vec!["0001_players", "0002_scores"]);
     assert!(db.is_file());
 
@@ -74,7 +76,7 @@ async fn sqlite_create_migrate_idempotent_and_preserve_data() {
     // new migration on a DB with data -> backup first, data preserved
     std::fs::write(folder.path().join("database/migrations/0003_level.sql"), "ALTER TABLE players ADD COLUMN level INTEGER NOT NULL DEFAULT 1;").unwrap();
     let ctx = e.db_ctx(&p.id).await.unwrap();
-    let out3 = e.db.setup(&ctx, None).await.unwrap();
+    let out3 = approve(&e, &ctx).await.unwrap();
     assert_eq!(out3.applied, vec!["0003_level"]);
     let backup = out3.backup.expect("backup before migrating existing data");
     assert!(backup.is_file());
@@ -152,7 +154,7 @@ async fn failed_migration_is_rolled_back() {
     let e = engine(root.path()).await;
     let p = e.projects.create(php_project("Broken", folder.path(), 18203)).unwrap();
     let ctx = e.db_ctx(&p.id).await.unwrap();
-    let err = e.db.setup(&ctx, None).await.unwrap_err();
+    let err = approve(&e, &ctx).await.unwrap_err();
     assert!(err.to_string().contains("0003_broken"), "{err}");
     let tables = e.db.tables(&ctx).await.unwrap();
     let names: Vec<_> = tables.iter().map(|t| t.name.as_str()).collect();
@@ -177,7 +179,7 @@ async fn concurrent_setup_is_prevented() {
     assert_eq!(e.db.setup(&ctx, None).await.unwrap_err().code(), "busy");
     std::fs::remove_file(&lock).unwrap();
     // in-process concurrency: two simultaneous setups, exactly one runs
-    let (a, b) = tokio::join!(e.db.setup(&ctx, None), e.db.setup(&ctx, None));
+    let (a, b) = tokio::join!(approve(&e, &ctx), approve(&e, &ctx));
     let oks = [a.is_ok(), b.is_ok()].iter().filter(|x| **x).count();
     assert!(oks >= 1);
     let applied = tsm_core::database::sqlite::applied(&tsm_core::database::sqlite::open(ctx.sqlite_path.as_ref().unwrap(), false).unwrap()).unwrap();
@@ -198,7 +200,7 @@ async fn existing_database_is_reused_not_replaced() {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch("CREATE TABLE legacy(v TEXT); INSERT INTO legacy VALUES ('keep me');").unwrap();
     }
-    let out = e.db.setup(&ctx, None).await.unwrap();
+    let out = approve(&e, &ctx).await.unwrap();
     assert!(!out.created_database);
     assert!(out.backup.is_some());
     let c = rusqlite::Connection::open(&path).unwrap();
@@ -218,7 +220,7 @@ async fn table_editor_browse_edit_insert_delete_and_console() {
     let e = engine(root.path()).await;
     let p = e.projects.create(php_project("Editor", folder.path(), 18206)).unwrap();
     let ctx = e.db_ctx(&p.id).await.unwrap();
-    e.db.setup(&ctx, None).await.unwrap();
+    approve(&e, &ctx).await.unwrap();
 
     // insert
     let mut v = std::collections::BTreeMap::new();

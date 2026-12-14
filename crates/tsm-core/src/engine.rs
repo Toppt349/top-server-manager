@@ -926,8 +926,11 @@ impl Engine {
             let me = Arc::clone(self);
             let id2 = id.to_string();
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let _ = me.hosting_start(&id2).await;
+                if me.wait_running(&id2, 180).await.is_ok() {
+                    if let Err(e) = me.hosting_start(&id2).await {
+                        me.logs.system(&id2, format!("WARN: public link not restored: {e}"));
+                    }
+                }
             });
         }
         Ok(r)

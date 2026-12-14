@@ -49,7 +49,7 @@ fn main() {
     if args.iter().any(|a| a == "--spawn-child") {
         // grandchild process to prove tree-kill via Job Objects
         let exe = std::env::current_exe().unwrap();
-        let _child = std::process::Command::new(exe).args(["--port", &(port + 1000).to_string()]).spawn();
+        let _child = std::process::Command::new(exe).args(["--port", &port.checked_add(1000).unwrap_or(port - 1000).to_string()]).spawn();
     }
     if let Some(ms) = crash_after {
         std::thread::spawn(move || {

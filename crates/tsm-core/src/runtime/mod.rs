@@ -455,10 +455,17 @@ impl RuntimeManager {
             _ => String::new(),
         };
         let dir = self.runtime_dir(id).join(version);
-        if dir.exists() {
-            let _ = std::fs::remove_file(dir.join(MANIFEST));
+        // hidden from install() so it downloads again, put back if that fails
+        let manifest = dir.join(MANIFEST);
+        let kept = dir.join("tsm-runtime.old.json");
+        let _ = std::fs::rename(&manifest, &kept);
+        let res = self.install(id, if series.is_empty() { None } else { Some(&series) }).await;
+        if res.is_err() && !manifest.exists() {
+            let _ = std::fs::rename(&kept, &manifest);
+        } else {
+            let _ = std::fs::remove_file(&kept);
         }
-        self.install(id, if series.is_empty() { None } else { Some(&series) }).await
+        res
     }
 
     pub fn php_ini(&self, php_exe: &Path) -> Option<PathBuf> {

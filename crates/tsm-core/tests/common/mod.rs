@@ -8,6 +8,12 @@ use tsm_core::Engine;
 
 pub const TESTSERVER: &str = env!("CARGO_BIN_EXE_tsm-testserver");
 
+/// Approve the current plan and run it, like the button in the app.
+pub async fn approve(e: &Engine, ctx: &tsm_core::database::DbContext) -> tsm_core::CoreResult<tsm_core::database::SetupOutcome> {
+    let plan = e.db.plan(ctx).await?;
+    e.db.setup(ctx, Some(&plan.plan_hash)).await
+}
+
 pub fn free_port() -> u16 {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port()

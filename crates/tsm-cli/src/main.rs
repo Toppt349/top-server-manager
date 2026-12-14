@@ -395,6 +395,11 @@ async fn e2e_uno(e: &std::sync::Arc<Engine>, folder: PathBuf) -> tsm_core::CoreR
     check(!db.exists(), "database does not exist before Start")?;
     check(!tsm_core::security::path_is_within(&db, &p.web_root_path()), "database file is outside the public web root")?;
 
+    // the starter's SQL is ours; approve it the way a user would
+    let ctx = e.db_ctx(&p.id).await?;
+    let plan = e.db.plan(&ctx).await?;
+    check(plan.requires_approval, "project SQL asks for approval")?;
+    e.db.setup(&ctx, Some(&plan.plan_hash)).await?;
     let r = e.start(&p.id).await?;
     for s in &r.steps {
         println!("      step {}: {}", s.name, s.detail);

@@ -714,8 +714,13 @@ impl DatabaseManager {
                 std::fs::copy(file, dest)?;
             }
             DbDriver::Mariadb | DbDriver::Mysql => {
-                let c = ctx.admin.as_ref().or(ctx.app.as_ref()).ok_or_else(|| CoreError::RuntimeMissing("MariaDB tools missing".into()))?;
-                c.create_database(ctx.db_name()).await?;
+                let admin = ctx.admin.as_ref().or(ctx.app.as_ref()).ok_or_else(|| CoreError::RuntimeMissing("MariaDB tools missing".into()))?;
+                admin.create_database(ctx.db_name()).await?;
+                // a file from anywhere else runs as the site's own user
+                let ours = std::fs::canonicalize(file)
+                    .and_then(|f| std::fs::canonicalize(self.paths.project_backup_dir(&ctx.project.id)).map(|d| f.starts_with(d)))
+                    .unwrap_or(false);
+                let c = if ours { admin } else { Self::require_mysql(ctx)? };
                 c.import(ctx.db_name(), file).await?;
             }
             // as the site's own user, so restored tables belong to the site

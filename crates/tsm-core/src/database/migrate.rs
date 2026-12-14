@@ -175,7 +175,10 @@ static RISKY: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
 /// Strip `--` / `#` line comments and `/* */` blocks for analysis only.
 pub(crate) fn strip_comments(sql: &str) -> String {
     static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
-    let s = BLOCK.replace_all(sql, " ");
+    // MariaDB runs the inside of /*! ... */ and /*M! ... */, so it is not a comment
+    static RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*M?!\d*(.*?)\*/").unwrap());
+    let s = RUN.replace_all(sql, " $1 ");
+    let s = BLOCK.replace_all(&s, " ");
     s.lines()
         .map(|l| {
             let t = l.trim_start();
@@ -258,8 +261,12 @@ pub fn build_plan(input: PlanInput) -> CoreResult<MigrationPlan> {
         }
     }
     let mut reasons = vec![];
-    if !trusted && (!pending.is_empty() || matches!(input.source, MigrationSource::Laravel)) {
-        reasons.push("Migrations were found by convention, not declared in topserver.json – please review them.".into());
+    if !pending.is_empty() || matches!(input.source, MigrationSource::Laravel) {
+        reasons.push(if trusted {
+            "These migrations come from the project folder (topserver.json) – review them before they run.".into()
+        } else {
+            "Migrations were found by convention, not declared in topserver.json – please review them.".into()
+        });
     }
     if pending.iter().any(|p| !p.risky.is_empty()) {
         reasons.push("Some migrations contain destructive statements. A backup is taken first.".into());

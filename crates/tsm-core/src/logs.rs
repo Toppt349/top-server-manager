@@ -173,6 +173,9 @@ impl LogManager {
                 .await;
                 if let Ok(Ok((buf, start))) = read {
                     pos = start + buf.len() as u64;
+                    if pos > ROTATE_BYTES && rotate_live(&path).is_ok() {
+                        pos = 0;
+                    }
                     pending.extend_from_slice(&buf);
                     while let Some(i) = pending.iter().position(|b| *b == b'\n') {
                         let line: Vec<u8> = pending.drain(..=i).collect();
@@ -205,6 +208,12 @@ impl LogManager {
     }
 }
 
+/// Copy to `.log.1` and empty the file a running process still writes to.
+fn rotate_live(path: &Path) -> std::io::Result<()> {
+    std::fs::copy(path, path.with_extension("log.1"))?;
+    std::fs::OpenOptions::new().write(true).open(path)?.set_len(0)
+}
+
 fn decode_line(bytes: &[u8]) -> String {
     let s = String::from_utf8_lossy(bytes);
     // Strip ANSI escape sequences that many servers emit.
@@ -230,4 +239,22 @@ fn decode_line(bytes: &[u8]) -> String {
 
 pub fn file_len(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn a_log_being_written_rotates_without_losing_the_writer() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a.log");
+        let mut w = std::fs::OpenOptions::new().create(true).append(true).open(&f).unwrap();
+        w.write_all(b"old\n").unwrap();
+        rotate_live(&f).unwrap();
+        w.write_all(b"new\n").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"new\n");
+        assert_eq!(std::fs::read(d.path().join("a.log.1")).unwrap(), b"old\n");
+    }
 }

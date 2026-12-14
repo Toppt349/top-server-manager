@@ -86,8 +86,29 @@ pub enum SqlKind {
 }
 
 /// Classify a single SQL statement. Multiple statements are refused.
+/// The statement with the inside of quoted text removed. Only for plain SQL:
+/// with escapes, comments or dollar quotes the databases disagree on where a
+/// string ends, so those stay as they are (and are judged more strictly).
+fn blank_strings(sql: &str) -> Option<String> {
+    if ["\\", "$", "#", "--", "/*"].iter().any(|x| sql.contains(x)) {
+        return None;
+    }
+    let mut out = String::with_capacity(sql.len());
+    let mut quote = None;
+    for c in sql.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => continue,
+            None if matches!(c, '\'' | '"' | '`') => quote = Some(c),
+            None => {}
+        }
+        out.push(c);
+    }
+    quote.is_none().then_some(out)
+}
+
 pub fn classify_sql(sql: &str) -> CoreResult<(SqlKind, Vec<String>)> {
-    let clean = super::migrate::strip_comments(sql);
+    let clean = blank_strings(sql).unwrap_or_else(|| super::migrate::strip_comments(sql));
     let stmts: Vec<&str> = clean.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
     if stmts.is_empty() {
         return Err(CoreError::InvalidConfig("พิมพ์คำสั่ง SQL ก่อน / enter a SQL statement".into()));
@@ -765,6 +786,11 @@ mod tests {
         assert_eq!(classify_sql("DELETE FROM sessions").unwrap().0, SqlKind::Risky);
         assert_eq!(classify_sql("SELECT * INTO OUTFILE 'x' FROM users").unwrap().0, SqlKind::Risky);
         assert!(classify_sql("SELECT 1; DROP TABLE x").is_err());
+        assert_eq!(classify_sql("SELECT * FROM t WHERE a='x;y'").unwrap().0, SqlKind::Read);
+        assert_eq!(classify_sql("UPDATE t SET a='where'").unwrap().0, SqlKind::Risky);
+        assert_eq!(classify_sql("SELECT 1 /*!50000 INTO OUTFILE 'x' */").unwrap().0, SqlKind::Risky);
+        assert!(classify_sql("SELECT 1 /*! ; DROP TABLE x */").is_err());
+        assert!(classify_sql("SELECT 'a\\'; DROP TABLE x; -- '").is_err());
         assert!(is_sensitive("password_hash") && is_sensitive("api_key") && !is_sensitive("username"));
         assert_eq!(my_lit(&Value::String("O'Brien\\\n".into())), "'O\\'Brien\\\\\\n'");
     }

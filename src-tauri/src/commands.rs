@@ -31,7 +31,7 @@ fn rid(id: &str) -> R<RuntimeId> {
 
 // ------------------------------------------------------------------ app
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn app_info(s: State<AppState>) -> Value {
     let p = &s.engine.paths;
     json!({
@@ -41,17 +41,17 @@ pub fn app_info(s: State<AppState>) -> Value {
     })
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn get_overview(s: State<AppState>) -> Value {
     to_value(s.engine.overview())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn get_settings(s: State<AppState>) -> AppSettings {
     s.engine.settings()
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn update_settings(s: State<AppState>, settings: AppSettings) -> R<AppSettings> {
     let exe = std::env::current_exe().ok();
     let saved = ok(s.engine.update_settings(settings, exe.as_deref()))?;
@@ -59,34 +59,34 @@ pub fn update_settings(s: State<AppState>, settings: AppSettings) -> R<AppSettin
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn inspect_folder(s: State<AppState>, folder: PathBuf) -> Value {
     to_value(s.engine.inspect_folder(&folder))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn create_from_folder(s: State<AppState>, folder: PathBuf, name: Option<String>) -> R<Project> {
     ok(s.engine.create_from_folder(folder, name))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn missing_runtimes(s: State<AppState>, id: String) -> R<Value> {
     Ok(to_value(ok(s.engine.missing_runtimes(&id))?))
 }
 
 // ------------------------------------------------------------------ projects
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_projects(s: State<AppState>) -> Vec<Project> {
     s.engine.projects.list().into_iter().filter(|p| !p.internal).collect()
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn get_project(s: State<AppState>, id: String) -> R<Project> {
     ok(s.engine.projects.get(&id))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_project(s: State<AppState>, project: Project) -> R<Project> {
     if project.id.is_empty() {
         ok(s.engine.projects.create(project))
@@ -100,38 +100,38 @@ pub async fn delete_project(s: State<'_, AppState>, id: String) -> R<()> {
     ok(s.engine.delete_project(&id).await)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn duplicate_project(s: State<AppState>, id: String) -> R<Project> {
     ok(s.engine.projects.duplicate(&id))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn export_project(s: State<AppState>, id: String, path: PathBuf) -> R<()> {
     ok(s.engine.projects.export(&id, &path))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn import_project(s: State<AppState>, path: PathBuf) -> R<Project> {
     ok(s.engine.projects.import(&path))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_templates() -> Value {
     to_value(tsm_core::templates::templates())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn create_from_template(s: State<AppState>, template_id: String, folder: PathBuf, name: Option<String>, scaffold: bool) -> R<Value> {
     let (p, rep) = ok(s.engine.create_from_template(&template_id, folder, name, scaffold))?;
     Ok(json!({ "project": p, "report": rep }))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn detect_project(folder: PathBuf) -> Value {
     to_value(tsm_core::database::detect::detect(&folder))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn suggest_port(s: State<AppState>, start: u16) -> u16 {
     s.engine.projects.next_free_port(start)
 }
@@ -158,33 +158,33 @@ pub async fn send_command(s: State<'_, AppState>, id: String, line: String) -> R
     ok(s.engine.supervisor.send_command(&id, &line).await)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn server_states(s: State<AppState>) -> Vec<ServerState> {
     s.engine.projects.list().iter().map(|p| s.engine.supervisor.state(&p.id)).collect()
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn get_logs(s: State<AppState>, id: String, after: Option<u64>, limit: Option<usize>) -> Vec<LogLine> {
     s.engine.logs.lines(&id, after, limit.unwrap_or(2000))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn export_logs(s: State<AppState>, id: String, path: PathBuf) -> R<usize> {
     ok(s.engine.logs.export(&id, &path).map_err(CoreError::from))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn clear_logs(s: State<AppState>, id: String) {
     s.engine.logs.clear(&id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn open_project_folder(app: tauri::AppHandle, s: State<AppState>, id: String) -> R<()> {
     let p = ok(s.engine.projects.get(&id))?;
     app.opener().open_path(p.folder.display().to_string(), None::<&str>).map_err(|e| err(CoreError::Other(e.to_string())))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn open_data_folder(app: tauri::AppHandle, s: State<AppState>, which: String) -> R<()> {
     let p = &s.engine.paths;
     let dir = match which.as_str() {
@@ -198,7 +198,7 @@ pub fn open_data_folder(app: tauri::AppHandle, s: State<AppState>, which: String
     app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| err(CoreError::Other(e.to_string())))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn open_url(app: tauri::AppHandle, url: String) -> R<()> {
     ok(tsm_core::security::validate_open_url(&url))?;
     app.opener().open_url(url, None::<&str>).map_err(|e| err(CoreError::Other(e.to_string())))
@@ -206,7 +206,7 @@ pub fn open_url(app: tauri::AppHandle, url: String) -> R<()> {
 
 // ------------------------------------------------------------------ runtimes
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_runtimes(s: State<AppState>) -> Value {
     to_value(s.engine.runtimes.list(&s.engine.settings().runtime_versions))
 }
@@ -229,7 +229,7 @@ pub async fn repair_runtime(s: State<'_, AppState>, id: String, version: String)
     Ok(to_value(ok(s.engine.runtimes.repair(r, &version).await)?))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn select_runtime_version(s: State<AppState>, id: String, version: Option<String>) -> R<AppSettings> {
     rid(&id)?;
     let mut st = s.engine.settings();
@@ -321,7 +321,7 @@ pub async fn db_repair_config(s: State<'_, AppState>, id: String) -> R<Value> {
 }
 
 /// Store the password of an external MySQL/MariaDB user (write-only).
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_db_password(s: State<AppState>, id: String, password: String) -> R<()> {
     let mut p = ok(s.engine.projects.get(&id))?;
     let key = format!("db.{id}.external");
@@ -337,7 +337,7 @@ pub async fn analyze_network(s: State<'_, AppState>, allow_external: bool) -> R<
     Ok(to_value(s.engine.analyze_network(allow_external).await))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn cached_network(s: State<AppState>) -> Value {
     to_value(s.engine.cached_network())
 }
@@ -401,7 +401,7 @@ pub async fn upnp_router_list() -> R<Value> {
     Ok(to_value(ok(tsm_core::network::upnp::list().await)?))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_mappings(s: State<AppState>) -> Value {
     to_value(s.engine.mappings())
 }
@@ -419,7 +419,7 @@ pub async fn hosting_providers(s: State<'_, AppState>) -> R<Value> {
     Ok(Value::Array(list.into_iter().map(|(c, d)| json!({ "capabilities": c, "detected": d })).collect()))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn recommend_hosting(s: State<AppState>, id: String, use_case: Option<UseCase>) -> R<Value> {
     Ok(to_value(ok(s.engine.recommend(&id, use_case))?))
 }
@@ -452,17 +452,17 @@ pub async fn hosting_stop(s: State<'_, AppState>, id: String) -> R<()> {
     ok(s.engine.hosting_stop(&id).await)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn hosting_states(s: State<AppState>) -> Vec<HostingState> {
     s.engine.hosting.states()
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_hosting_token(s: State<AppState>, id: String, provider: ProviderId, token: String) -> R<()> {
     ok(s.engine.set_hosting_token(&id, provider, &token)).map(|_| ())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn secret_exists(s: State<AppState>, key: String) -> bool {
     s.engine.secrets.has(&key)
 }
@@ -470,7 +470,7 @@ pub fn secret_exists(s: State<AppState>, key: String) -> bool {
 /// The UI may only write secrets in the `ddns.` namespace (DDNS tokens).
 /// Everything else (tunnel tokens, database passwords, the managed MariaDB
 /// root password) is written by dedicated, validated commands.
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_secret(s: State<AppState>, key: String, value: String) -> R<()> {
     if !key.starts_with("ddns.") {
         return Err(err(CoreError::PermissionDenied("this secret cannot be changed from the UI".into())));
@@ -478,19 +478,19 @@ pub fn set_secret(s: State<AppState>, key: String, value: String) -> R<()> {
     ok(s.engine.secrets.set(&key, &value))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn frp_vps_script(bind_port: u16, remote_ports: String) -> String {
     tsm_core::hosting::providers::frp::vps_install_script(bind_port, &remote_ports.replace(['"', '`', '$', '\\', '\n'], ""))
 }
 
 // ------------------------------------------------------------------ metrics & backups
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn get_metrics(s: State<AppState>) -> Value {
     to_value(s.engine.metrics.snapshot())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn metrics_history(s: State<AppState>, id: Option<String>) -> Value {
     match id {
         Some(id) => to_value(s.engine.metrics.project_history(&id)),
@@ -498,7 +498,7 @@ pub fn metrics_history(s: State<AppState>, id: Option<String>) -> Value {
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_backups(s: State<AppState>, id: Option<String>) -> Value {
     to_value(tsm_core::backup::list(&s.engine.paths, id.as_deref()))
 }
@@ -550,7 +550,7 @@ pub async fn cloudflare_overview(s: State<'_, AppState>) -> R<Value> {
     ok(s.engine.cloudflare_overview().await)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn cloudflare_set_token(s: State<AppState>, token: String) -> R<()> {
     ok(s.engine.set_cloudflare_token(&token))
 }
@@ -570,7 +570,7 @@ pub async fn change_port(s: State<'_, AppState>, id: String, port: u16) -> R<Pro
     ok(s.engine.change_port(&id, port).await)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_server_autostart(s: State<AppState>, id: String, enabled: bool) -> R<Project> {
     let exe = std::env::current_exe().ok();
     ok(s.engine.set_server_autostart(&id, enabled, exe.as_deref()))
@@ -578,12 +578,12 @@ pub fn set_server_autostart(s: State<AppState>, id: String, enabled: bool) -> R<
 
 // ------------------------------------------------------------------ XAMPP / Laragon, phpMyAdmin, terminal
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn scan_stacks(s: State<AppState>, folder: Option<PathBuf>) -> Value {
     to_value(s.engine.scan_stacks(folder))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn import_sites(s: State<AppState>, folders: Vec<PathBuf>) -> Value {
     to_value(s.engine.import_sites(folders))
 }
@@ -601,12 +601,12 @@ pub async fn import_stack_database(
     Ok(to_value(ok(s.engine.import_stack_database(&id, port, user, password, source_db).await)?))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn htaccess_report(s: State<AppState>, id: String) -> R<Value> {
     Ok(to_value(ok(s.engine.htaccess_report(&id))?))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn phpmyadmin_status(s: State<AppState>) -> Value {
     to_value(s.engine.phpmyadmin_status())
 }
@@ -651,7 +651,7 @@ pub async fn php_versions(s: State<'_, AppState>) -> R<Value> {
     Ok(to_value(s.engine.php_versions().await))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn composer_status(s: State<AppState>, id: String) -> R<Value> {
     Ok(to_value(ok(s.engine.composer_status(&id))?))
 }
@@ -670,13 +670,13 @@ pub async fn listen_check(s: State<'_, AppState>, id: String) -> R<Value> {
 
 /// Minecraft Java only, user-initiated: aligns `server-ip` in server.properties
 /// with the listen setting (backup kept). Applies on restart.
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn fix_listen(s: State<AppState>, id: String) -> R<String> {
     ok(s.engine.fix_listen(&id))
 }
 
 /// Write-only: the webhook / token is never sent back to the UI.
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_alert_secret(s: State<AppState>, kind: String, value: String) -> R<()> {
     ok(s.engine.set_alert_secret(&kind, &value))
 }
@@ -693,22 +693,22 @@ pub async fn telegram_find_chat(s: State<'_, AppState>) -> R<Value> {
 
 // ------------------------------------------------------------------ mail catcher, one-click apps, .test domains
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn mail_list(s: State<AppState>) -> Value {
     to_value(s.engine.mail_list())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn mail_get(s: State<AppState>, id: String) -> R<Value> {
     Ok(to_value(ok(s.engine.mail_get(&id))?))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn mail_delete(s: State<AppState>, id: Option<String>) -> R<usize> {
     ok(s.engine.mail_delete(id.as_deref()))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn app_requirements(s: State<AppState>, kind: String) -> R<Value> {
     Ok(to_value(ok(s.engine.app_requirements(&kind))?))
 }

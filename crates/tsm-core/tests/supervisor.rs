@@ -124,7 +124,7 @@ async fn job_object_kills_whole_tree() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     let st = e.supervisor.state(&p.id);
     assert!(st.pids.len() >= 2, "child should be in the job: {:?}", st.pids);
-    let grandchild_port = port + 1000;
+    let grandchild_port = port.checked_add(1000).unwrap_or(port - 1000);
     assert!(std::net::TcpStream::connect(("127.0.0.1", grandchild_port)).is_ok());
     e.stop(&p.id, false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
