@@ -73,11 +73,20 @@ impl ProjectManager {
                 return Err(CoreError::InvalidConfig(format!("port {} is already assigned to '{}'", p.port, other.name)));
             }
         }
+        // goes into the Windows hosts file and the proxy config
+        if let Some(d) = &p.local_domain {
+            if crate::domains::normalize_domain(d).ok().as_deref() != Some(d.as_str()) {
+                return Err(CoreError::InvalidConfig(format!("invalid local domain '{}'", d.escape_default())));
+            }
+        }
         for k in p.env.keys() {
             security::validate_env_key(k)?;
         }
         security::validate_args(&p.args)?;
-        if p.web_root.contains("..") {
+        let outside = Path::new(&p.web_root)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+        if outside || p.web_root.chars().any(|c| c.is_control() || matches!(c, '"' | '`' | '{' | '}')) {
             return Err(CoreError::InvalidConfig("web root must stay inside the project folder".into()));
         }
         if !p.index_file.is_empty() && !(crate::html::safe_name(&p.index_file) && crate::html::is_page(std::path::Path::new(&p.index_file))) {
@@ -186,6 +195,10 @@ impl ProjectManager {
         let mut p = prof.project;
         p.id = String::new();
         p.auto_start = false;
+        // ...nor open this PC to the network, edit its hosts file or hide
+        p.bind = BindMode::Localhost;
+        p.local_domain = None;
+        p.internal = false;
         p.hosting.exposure_consent = false;
         p.hosting.token_secret = None;
         // a file from someone else must never pick which stored secret is

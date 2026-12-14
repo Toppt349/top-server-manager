@@ -9,7 +9,7 @@ use mail_parser::MimeHeaders;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub const MAIL_PORT: u16 = 1025;
 const MAX_MESSAGE: usize = 25 * 1024 * 1024;
@@ -88,6 +88,10 @@ async fn session(stream: tokio::net::TcpStream, dir: PathBuf) -> std::io::Result
             break;
         }
         let cmd = line.trim_end().to_ascii_uppercase();
+        // a browser told to post here by some web page: hang up
+        if cmd.starts_with("GET ") || cmd.starts_with("POST ") || cmd.starts_with("OPTIONS ") || cmd.starts_with("PUT ") {
+            break;
+        }
         if cmd.starts_with("EHLO") {
             w.write_all(format!("250-localhost\r\n250-SIZE {MAX_MESSAGE}\r\n250-8BITMIME\r\n250 SMTPUTF8\r\n").as_bytes()).await?;
         } else if cmd.starts_with("HELO") {
@@ -108,7 +112,7 @@ async fn session(stream: tokio::net::TcpStream, dir: PathBuf) -> std::io::Result
             let mut too_big = false;
             loop {
                 let mut l = Vec::new();
-                if r.read_until(b'\n', &mut l).await? == 0 {
+                if (&mut r).take(MAX_MESSAGE as u64 + 1).read_until(b'\n', &mut l).await? == 0 {
                     return Ok(stored);
                 }
                 if l == b".\r\n" || l == b".\n" {

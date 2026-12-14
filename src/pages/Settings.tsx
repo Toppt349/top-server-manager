@@ -6,6 +6,7 @@ import { L, useT } from "../lib/i18n";
 import type { AppSettings } from "../lib/types";
 import { ActionButton, Callout, Field } from "../components/ui";
 import AlertsCard from "../components/AlertsCard";
+import UpdateCard from "../components/UpdateCard";
 
 export default function SettingsPage() {
   const t = useT();
@@ -27,6 +28,7 @@ export default function SettingsPage() {
       </div>
       <div className="grid g2">
         <AlertsCard />
+        <UpdateCard />
         <div className="card">
           <h3>{L("หน้าตา", "Appearance")}</h3>
           <div className="grid g2">

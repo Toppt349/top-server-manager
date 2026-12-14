@@ -27,6 +27,13 @@ pub fn open(path: &Path, create: bool) -> CoreResult<Connection> {
     Ok(conn)
 }
 
+/// For SQL the app did not write: `ATTACH` and `VACUUM INTO` could create
+/// files anywhere (a script in a web root, a file in the Startup folder).
+pub fn no_attach(conn: &Connection) -> CoreResult<()> {
+    conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    Ok(())
+}
+
 pub fn ensure_history(conn: &Connection) -> CoreResult<()> {
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {HISTORY_TABLE} (id TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0)"
@@ -50,7 +57,7 @@ pub fn applied(conn: &Connection) -> CoreResult<Vec<AppliedMigration>> {
 /// history row. Stops at the first failure (that migration is rolled back).
 pub fn apply(conn: &mut Connection, pending: &[PendingMigration]) -> Result<Vec<String>, (Vec<String>, String, CoreError)> {
     let mut done = vec![];
-    if let Err(e) = ensure_history(conn) {
+    if let Err(e) = no_attach(conn).and_then(|_| ensure_history(conn)) {
         return Err((done, "history".into(), e));
     }
     for m in pending {
@@ -179,6 +186,7 @@ pub fn export_sql(path: &Path, out: &Path) -> CoreResult<usize> {
 pub fn import_sql(path: &Path, script: &Path) -> CoreResult<()> {
     let sql = std::fs::read_to_string(script)?;
     let mut conn = open(path, true)?;
+    no_attach(&conn)?;
     let cleaned = sql
         .lines()
         .filter(|l| {

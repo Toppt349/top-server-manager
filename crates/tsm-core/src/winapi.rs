@@ -291,7 +291,8 @@ pub fn verify_authenticode(path: &Path) -> bool {
 pub fn run_elevated(program: &str, params: &str) -> CoreResult<u32> {
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     let verb = wide("runas");
-    let file = wide(program);
+    let system32 = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32");
+    let file = wide(&system32.join(program).display().to_string());
     let p = wide(params);
     unsafe {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();

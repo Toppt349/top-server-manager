@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { ArrowLeft, Copy, CopyPlus, Download, ExternalLink, FolderOpen, Globe2, Play, PlusCircle, RotateCw, Server, Skull, Square, Trash2, Upload } from "lucide-react";
 import { api, errMsg } from "../lib/api";
 import { useStore } from "../lib/store";
@@ -53,7 +53,16 @@ function ServerList() {
         <div className="row">
           <ActionButton className="btn" onClick={async () => {
             const f = await open({ filters: [{ name: "TOP profile", extensions: ["json"] }] });
-            if (typeof f === "string") { await api.importProject(f); await refresh(); }
+            if (typeof f === "string") {
+              const p = await api.importProject(f);
+              await refresh();
+              if (p.executable || p.args?.length || Object.keys(p.env ?? {}).length) {
+                await message(L(
+                  `โปรไฟล์นี้กำหนดโปรแกรม/ค่าที่จะรันเอง\nโปรแกรม: ${p.executable ?? "-"}\nอาร์กิวเมนต์: ${p.args?.join(" ") || "-"}\nตัวแปร: ${Object.keys(p.env ?? {}).join(", ") || "-"}\nตรวจให้แน่ใจก่อนกด Start ถ้าได้ไฟล์มาจากคนอื่น`,
+                  `This profile sets what gets run.\nProgram: ${p.executable ?? "-"}\nArguments: ${p.args?.join(" ") || "-"}\nVariables: ${Object.keys(p.env ?? {}).join(", ") || "-"}\nCheck them before Start if the file came from someone else.`,
+                ), { kind: "warning" });
+              }
+            }
           }} success={L("นำเข้าแล้ว", "Imported")}><Upload /> {t("import")}</ActionButton>
           <button className="btn primary" onClick={() => go("add")}><PlusCircle /> {t("add")}</button>
         </div>

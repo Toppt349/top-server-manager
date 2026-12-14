@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### English
+- **Security:** a `.sql` file (import, restore, migration) could run programs on this PC. Database client commands are now disabled.
+- **Security:** SQLite scripts can no longer create files outside the database; an imported profile can no longer edit the hosts file, open the site to the network or hide itself; the web root must stay inside the project.
+- **Security:** the PHP built-in server (used without Caddy) no longer serves `.env`, `.git`, `.sql` or backup files.
+- Smaller hardening of phpMyAdmin, administrator commands and the mail catcher; `serde_json` updated.
+- App updater in Settings (not active until a signing key is added).
+
+### ภาษาไทย
+- **ความปลอดภัย:** ไฟล์ `.sql` (นำเข้า กู้คืน migration) เคยสั่งรันโปรแกรมบนเครื่องได้ ปิดคำสั่งพิเศษของโปรแกรมฐานข้อมูลแล้ว
+- **ความปลอดภัย:** สคริปต์ SQLite สร้างไฟล์นอกฐานข้อมูลไม่ได้ โปรไฟล์ที่นำเข้าแก้ไฟล์ hosts เปิดเว็บออกเครือข่าย หรือซ่อนตัวไม่ได้ และ web root ต้องอยู่ในโฟลเดอร์โปรเจกต์
+- **ความปลอดภัย:** เซิร์ฟเวอร์สำรองของ PHP (ตอนไม่ใช้ Caddy) ไม่เปิด `.env` `.git` `.sql` และไฟล์สำรองอีก
+- เพิ่มการป้องกันย่อยของ phpMyAdmin คำสั่งผู้ดูแลระบบ และตัวดักอีเมล อัปเดต `serde_json`
+- ระบบอัปเดตแอปในหน้าตั้งค่า (ยังไม่ทำงานจนกว่าจะใส่กุญแจเซ็น)
+
 ## 2.0.8
 
 ### English

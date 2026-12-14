@@ -29,6 +29,8 @@ async function call<R>(cmd: string, args?: Record<string, unknown>): Promise<R> 
 
 export const api = {
   appInfo: () => call<Record<string, string>>("app_info"),
+  checkUpdate: () => call<{ version: string; current: string; notes: string | null } | null>("check_update"),
+  installUpdate: (version: string) => call<void>("install_update", { version }),
   overview: () => call<T.Overview>("get_overview"),
   getSettings: () => call<T.AppSettings>("get_settings"),
   updateSettings: (settings: T.AppSettings) => call<T.AppSettings>("update_settings", { settings }),

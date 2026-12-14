@@ -24,7 +24,7 @@ anyhow.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 async-trait = "0.1"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "limits"] }
 # PostgreSQL wire protocol (SCRAM auth); local connections only, so no TLS.
 tokio-postgres = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

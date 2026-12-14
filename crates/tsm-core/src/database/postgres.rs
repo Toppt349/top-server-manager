@@ -301,6 +301,15 @@ impl PgConn {
     /// Run a SQL file in ONE transaction: on any error nothing is changed.
     pub async fn import(&self, db: &str, script: &Path) -> CoreResult<()> {
         validate_db_identifier(db)?;
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let safe = std::env::temp_dir().join(format!("tsm-import-{key}.sql"));
+        std::fs::write(&safe, restricted_script(&std::fs::read(script)?, &key))?;
+        let res = self.run_psql(db, &safe).await;
+        let _ = std::fs::remove_file(&safe);
+        res
+    }
+
+    async fn run_psql(&self, db: &str, script: &Path) -> CoreResult<()> {
         let mut cmd = self.tool("psql.exe")?;
         cmd.arg(format!("--dbname={db}"))
             .arg("--set=ON_ERROR_STOP=1")
@@ -316,10 +325,33 @@ impl PgConn {
     }
 }
 
+/// The script behind `\restrict <key>`, so psql refuses `\!`, `\copy`, `\o`
+/// and every other meta-command in it (they can run programs on this PC).
+/// pg_dump's own restrict lines are dropped: psql allows only one. A psql too
+/// old to know `\restrict` fails the import instead of running it unprotected.
+fn restricted_script(sql: &[u8], key: &str) -> Vec<u8> {
+    static OWN: std::sync::LazyLock<regex::bytes::Regex> =
+        std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"^\\(un)?restrict [A-Za-z0-9]+\s*$").unwrap());
+    let sql = sql.strip_prefix(b"\xef\xbb\xbf").unwrap_or(sql);
+    let mut out = format!("\\restrict {key}\n").into_bytes();
+    for line in sql.split_inclusive(|b| *b == b'\n') {
+        if !OWN.is_match(line) {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn imported_scripts_are_restricted() {
+        let out = restricted_script(b"\xef\xbb\xbf\\restrict abc\r\nSELECT 1;\r\n\\! calc\n\\unrestrict abc\n", "KEY");
+        assert_eq!(String::from_utf8(out).unwrap(), "\\restrict KEY\nSELECT 1;\r\n\\! calc\n");
+    }
 
     #[test]
     fn quoting() {

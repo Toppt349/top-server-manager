@@ -224,7 +224,7 @@ impl Engine {
         // phpMyAdmin internals that must never be reachable over HTTP.
         let deny: Vec<String> = ["setup", "libraries", "templates", "sql", "test", "examples", "locale", "vendor"]
             .iter()
-            .map(|d| format!("^/{d}(/|$)"))
+            .map(|d| format!("(?i)^/{d}(/|$)"))
             .chain(["(?i)^/(changelog|license|readme|release-date-.*|composer\\.(json|lock)|config\\.sample\\.inc\\.php)$".to_string()])
             .collect();
         let versions = self.settings().runtime_versions;

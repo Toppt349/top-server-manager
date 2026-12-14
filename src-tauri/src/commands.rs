@@ -5,6 +5,7 @@ use crate::AppState;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use tauri_plugin_updater::UpdaterExt;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 use tsm_core::config::AppSettings;
@@ -741,8 +742,38 @@ pub async fn trust_local_ca(s: State<'_, AppState>) -> R<()> {
     ok(s.engine.trust_local_ca().await)
 }
 
+// ------------------------------------------------------------------ app update
+
+fn update_err(e: tauri_plugin_updater::Error) -> ErrorPayload {
+    err(CoreError::Network(e.to_string()))
+}
+
+/// The newer release on GitHub, if any.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_update(app: tauri::AppHandle) -> R<Option<Value>> {
+    let found = app.updater().map_err(update_err)?.check().await.map_err(update_err)?;
+    Ok(found.map(|u| serde_json::json!({ "version": u.version, "current": u.current_version, "notes": u.body })))
+}
+
+/// Download, verify the signature, then run the installer (the app closes and
+/// comes back). Running servers keep running and are re-attached.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn install_update(app: tauri::AppHandle, s: State<'_, AppState>, version: String) -> R<()> {
+    let update = app.updater().map_err(update_err)?.check().await.map_err(update_err)?;
+    // install only what the user just agreed to
+    let Some(update) = update.filter(|u| u.version == version) else {
+        return Err(err(CoreError::InvalidConfig("the available version changed – check again".into())));
+    };
+    // a failed download or a bad signature stops here, with everything still up
+    let bytes = update.download(|_, _| {}, || {}).await.map_err(update_err)?;
+    s.engine.shutdown(false).await;
+    update.install(bytes).map_err(update_err)
+}
+
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        check_update,
+        install_update,
         app_info,
         get_overview,
         get_settings,

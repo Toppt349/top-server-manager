@@ -49,7 +49,9 @@ impl MyConn {
     /// Same, for scripts that are not valid UTF-8 (dumps with binary data).
     async fn exec_bytes(&self, data: Vec<u8>, database: Option<&str>, timeout: Duration) -> CoreResult<String> {
         let mut cmd = self.base_cmd(&self.client);
-        cmd.arg("--batch").arg("--skip-column-names");
+        // SQL from files must stay SQL: without --binary-mode a line such as
+        // `system calc` or `\\! calc` in a dump runs a program on this PC.
+        cmd.arg("--binary-mode").arg("--batch").arg("--skip-column-names");
         if let Some(db) = database {
             validate_db_identifier(db)?;
             cmd.arg(format!("--database={db}"));
@@ -79,7 +81,7 @@ impl MyConn {
     /// (unambiguous NULLs, safe for any text content).
     pub async fn query_xml(&self, sql: &str, database: Option<&str>) -> CoreResult<(Vec<String>, Vec<Vec<Option<String>>>)> {
         let mut cmd = self.base_cmd(&self.client);
-        cmd.arg("--xml");
+        cmd.arg("--binary-mode").arg("--xml");
         if let Some(db) = database {
             validate_db_identifier(db)?;
             cmd.arg(format!("--database={db}"));

@@ -64,6 +64,8 @@ const plan: T.MigrationPlan = { project_id: "shop", driver: "mariadb", source: "
 const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
   app_info: () => ({ version: "2.0.0", config_dir: "C:\\Users\\SomeVeryLongUserName\\AppData\\Roaming\\com.topserver.manager", runtimes_dir: "C:\\Users\\SomeVeryLongUserName\\AppData\\Local\\com.topserver.manager\\runtimes", state_dir: "C:\\…\\state", data_dir: "C:\\…", databases_dir: LONG_PATH, backups_dir: "C:\\Users\\SomeVeryLongUserName\\AppData\\Local\\TOP Server Manager Data\\backups" }),
   get_settings: () => settings,
+  check_update: () => ({ version: "9.9.9", current: "2.0.0", notes: "ตัวอย่างรายละเอียดเวอร์ชันใหม่\n- แก้ความปลอดภัย" }),
+  install_update: () => null,
   update_settings: (a) => a.settings,
   list_projects: () => projects,
   get_project: (a) => projects.find((p) => p.id === a.id),

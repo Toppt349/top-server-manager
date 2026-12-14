@@ -358,7 +358,10 @@ fn drop_masked(values: &mut RowValues) {
 
 impl super::DatabaseManager {
     fn sqlite_conn(ctx: &DbContext) -> CoreResult<rusqlite::Connection> {
-        super::sqlite::open(ctx.sqlite_path.as_ref().ok_or_else(|| CoreError::InvalidConfig("no SQLite path".into()))?, false)
+        let conn = super::sqlite::open(ctx.sqlite_path.as_ref().ok_or_else(|| CoreError::InvalidConfig("no SQLite path".into()))?, false)?;
+        // the SQL console must not create files elsewhere
+        super::sqlite::no_attach(&conn)?;
+        Ok(conn)
     }
 
     /// Back up before the first write in a 10-minute window.
