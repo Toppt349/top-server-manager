@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.9
 
 ### English
 - **Security:** a `.sql` file (import, restore, migration) could run programs on this PC. Database client commands are now disabled.
@@ -9,7 +9,7 @@
 - Smaller hardening of phpMyAdmin, administrator commands and the mail catcher; `serde_json` updated.
 - **Security:** SQL from a project folder (including `topserver.json`) now waits for your approval before it runs.
 - **Security:** restoring a file that is not one of the app's own backups runs as the site's database user, not root; MariaDB `/*! ... */` comments are checked like normal SQL.
-- App updater in Settings (not active until a signing key is added).
+- App updater in Settings: from this version on, a newer release can be installed with one click (signed files only).
 - Fixed: `;` inside text in the SQL console; a failed runtime repair removed the old runtime; public links are reconnected only after the restarted site is up; long-running logs now rotate; the window no longer freezes during slow actions.
 
 ### ภาษาไทย
@@ -19,7 +19,7 @@
 - เพิ่มการป้องกันย่อยของ phpMyAdmin คำสั่งผู้ดูแลระบบ และตัวดักอีเมล อัปเดต `serde_json`
 - **ความปลอดภัย:** SQL จากโฟลเดอร์โปรเจกต์ (รวม `topserver.json`) ต้องกดอนุมัติก่อนรัน
 - **ความปลอดภัย:** กู้คืนจากไฟล์ที่ไม่ใช่ไฟล์สำรองของแอป จะรันด้วยผู้ใช้ฐานข้อมูลของเว็บ ไม่ใช่ root และตรวจคำสั่งในคอมเมนต์ `/*! ... */` ของ MariaDB ด้วย
-- ระบบอัปเดตแอปในหน้าตั้งค่า (ยังไม่ทำงานจนกว่าจะใส่กุญแจเซ็น)
+- ระบบอัปเดตแอปในหน้าตั้งค่า: ตั้งแต่รุ่นนี้เป็นต้นไป กดอัปเดตได้เลย (ติดตั้งเฉพาะไฟล์ที่เซ็นแล้ว)
 - แก้: ช่องรัน SQL รับ `;` ในข้อความได้ ซ่อม runtime ไม่สำเร็จแล้วของเก่าไม่หาย ต่อลิงก์สาธารณะกลับเมื่อเว็บพร้อมแล้ว log หมุนระหว่างรันได้ และหน้าจอไม่ค้างตอนทำงานหนัก
 
 ## 2.0.8

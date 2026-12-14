@@ -41,7 +41,7 @@ cargo audit
 ## กุญแจเซ็นอัปเดต (ทำครั้งเดียว)
 
 ```powershell
-npx tauri signer generate -w "$env:USERPROFILE\.tauri\topserver.key"
+npx.cmd tauri signer generate -w "$env:USERPROFILE\.tauri\topserver.key"
 ```
 
 1. ตั้งรหัสผ่านและจดเก็บไว้
